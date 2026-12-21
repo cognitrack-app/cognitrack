@@ -262,3 +262,6 @@ html, body {
 .popover__btn--secondary:active {
   transform: translateY(0);
 }
+
+/* Electron frameless-window controls must remain clickable. */
+.no-drag { -webkit-app-region: no-drag; }

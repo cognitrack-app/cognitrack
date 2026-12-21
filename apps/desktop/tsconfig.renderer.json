@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "noEmit": true,
+    "types": ["node", "vite/client"],
+    "module": "ESNext",
+    "moduleResolution": "bundler"
+  },
+  "include": ["src/renderer/**/*.ts", "src/renderer/**/*.tsx", "src/types/**/*.ts"],
+  "exclude": ["node_modules", "dist-electron", "dist-renderer"]
+}

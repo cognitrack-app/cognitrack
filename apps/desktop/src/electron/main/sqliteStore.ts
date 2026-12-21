@@ -3,7 +3,6 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
 import type { AppEvent, Category, DeviceType } from '@cognitrack/shared';
-import type { SyncEngineOptions } from '@cognitrack/sync-engine';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -55,9 +54,7 @@ export interface DailyMetricsRow {
 export class SQLiteStore {
   private db: Database.Database;
 
-  constructor() {
-    const userDataPath = app.getPath('userData');
-    const dbDir = path.join(userDataPath, 'db');
+  constructor(dbDir = path.join(app.getPath('userData'), 'db')) {
     fs.mkdirSync(dbDir, { recursive: true });
 
     const dbPath = path.join(dbDir, 'cognitrack.db');

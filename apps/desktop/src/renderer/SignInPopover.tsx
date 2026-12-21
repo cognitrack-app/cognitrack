@@ -99,7 +99,7 @@ export function SignInPopover() {
           type="button"
           onClick={handleGoogleSignIn}
           disabled={isAnyLoading}
-          className="popover__btn"
+          className="popover__btn no-drag"
           style={{
             width:           '100%',
             display:         'flex',
@@ -113,7 +113,6 @@ export function SignInPopover() {
             fontSize:        '12px',
             opacity:         isAnyLoading ? 0.6 : 1,
             cursor:          isAnyLoading ? 'not-allowed' : 'pointer',
-            WebkitAppRegion: 'no-drag' as any,
           }}
         >
           {!googleLoading && (
@@ -142,13 +141,13 @@ export function SignInPopover() {
 
       {/* ── Email / Password form ────────────────────────────────────── */}
       <form
+        className="no-drag"
         onSubmit={handleSubmit}
         style={{
           padding:         '10px 16px 14px',
           display:         'flex',
           flexDirection:   'column',
           gap:             '8px',
-          WebkitAppRegion: 'no-drag' as any,
         }}
       >
         <input

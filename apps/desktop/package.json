@@ -1,14 +1,14 @@
 {
   "name": "@cognitrack/desktop",
   "version": "1.0.0",
-  "description": "CogniTrack desktop agent — silent cognitive load tracker with tray popover",
+  "description": "CogniTrack desktop agent \u2014 silent cognitive load tracker with tray popover",
   "main": "dist-electron/index.js",
   "scripts": {
-    "dev": "concurrently \"vite\" \"tsc -p tsconfig.json --watch\" \"electron .\"",
-    "build": "tsc -p tsconfig.json && vite build",
+    "dev": "pnpm run build && pnpm run rebuild-natives && node scripts/dev.cjs",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json && node scripts/write-firebase-config.cjs && vite build",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
-    "rebuild-natives": "electron-rebuild -f -w better-sqlite3,active-win"
+    "rebuild-natives": "electron-rebuild -f -w better-sqlite3"
   },
   "dependencies": {
     "@cognitrack/api-client": "workspace:*",
@@ -19,7 +19,8 @@
     "dotenv": "^16.4.5",
     "electron-updater": "^6.1.7",
     "react": "^18.2.0",
-    "react-dom": "^18.2.0"
+    "react-dom": "^18.2.0",
+    "firebase": "^10.12.2"
   },
   "devDependencies": {
     "@electron/rebuild": "^3.6.0",

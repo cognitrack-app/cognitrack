@@ -57,23 +57,23 @@ export async function processBatch(
     }
   }
 
-const totalDuration = Object.values(durationByCategory).reduce((a, b) => a + b, 0) || 1;
+  const totalDuration = Object.values(durationByCategory).reduce((a, b) => a + b, 0) || 1;
 
-// Use shared calculateCategoryPercentages for cross-platform parity (ENG-15).
-// This ensures identical results on phone, desktop, and Cloud Functions.
-const categoryBreakdown: CategoryBreakdown = calculateCategoryPercentages(durationByCategory, totalDuration);
+  // Use shared calculateCategoryPercentages for cross-platform parity (ENG-15).
+  // This ensures identical results on phone, desktop, and Cloud Functions.
+  const categoryBreakdown: CategoryBreakdown = calculateCategoryPercentages(durationByCategory, totalDuration);
 
-// Ensure we have a DesktopCategoryBreakdown shape for the payload.
-// calculateCategoryPercentages returns CategoryBreakdown (5 categories:
-// productive, tools, social, entertainment, passiveWaste), which matches
-// DesktopCategoryBreakdown (also tools + the other 4).
-const desktopCategoryBreakdown: DesktopCategoryBreakdown = {
-  productive: categoryBreakdown.productive,
-  tools: categoryBreakdown.tools,
-  social: categoryBreakdown.social,
-  entertainment: categoryBreakdown.entertainment,
-  passiveWaste: categoryBreakdown.passiveWaste,
-};
+  // Ensure we have a DesktopCategoryBreakdown shape for the payload.
+  // calculateCategoryPercentages returns CategoryBreakdown (5 categories:
+  // productive, tools, social, entertainment, passiveWaste), which matches
+  // DesktopCategoryBreakdown (also tools + the other 4).
+  const desktopCategoryBreakdown: DesktopCategoryBreakdown = {
+    productive: categoryBreakdown.productive,
+    tools: categoryBreakdown.tools,
+    social: categoryBreakdown.social,
+    entertainment: categoryBreakdown.entertainment,
+    passiveWaste: categoryBreakdown.passiveWaste,
+  };
 
   const switchEvents     = rawEvents.filter(e => e.eventType === 'switch');
   const totalSwitches    = switchEvents.length;
@@ -150,7 +150,6 @@ const desktopCategoryBreakdown: DesktopCategoryBreakdown = {
     totalSwitches,
     totalFocusedTime,
     switchVelocityPeak,
-    // categoryBreakdown removed - using desktopCategoryBreakdown below
     peakLoadHour:        report.peakLoadHour,
     hourlyLoad:          report.hourlyDebt,
     break_events,
