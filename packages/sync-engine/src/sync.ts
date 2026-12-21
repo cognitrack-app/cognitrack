@@ -1,6 +1,6 @@
-import { writeDesktopSession } from '@cognitrack/api-client';
-import type { DesktopSyncPayload, PhoneSyncPayload } from '@cognitrack/shared';
-import { DeduplicatedQueue, type SyncPayload, calculateBackoff, type QueueRow } from './queue';
+import type Database from 'better-sqlite3';
+import type { DesktopSyncPayload } from '@cognitrack/shared';
+import { DeduplicatedQueue, type QueueRow } from './queue';
 
 const MAX_FLUSH_DURATION_MS = 30_000;
 const BASE_BACKOFF_MS = 1_000;
@@ -47,8 +47,8 @@ class DebouncedSync {
 }
 
 export interface SyncEngineOptions {
-  db: any;
-  writeSessionFn: (userId: string, date: string, deviceId: string, session: any) => Promise<void>;
+  db: Database.Database;
+  writeSessionFn: (userId: string, date: string, deviceId: string, session: DesktopSyncPayload) => Promise<void>;
   getOnlineStatus?: () => boolean;
   onOnlineChange?: (cb: (online: boolean) => void) => () => void;
   debounceMs?: number; maxWaitMs?: number;
@@ -57,10 +57,12 @@ export interface SyncEngineOptions {
 }
 
 export class SyncEngine {
-  private db: any;
-  private writeSessionFn: (userId: string, date: string, deviceId: string, session: any) => Promise<void>;
+  private db: Database.Database;
+  private writeSessionFn: (userId: string, date: string, deviceId: string, session: DesktopSyncPayload) => Promise<void>;
   private getOnlineStatus: () => boolean;
-  private onOnlineChange: (cb: (online: boolean) => void) => () => void;
+  private unsubscribeOnline: () => void = () => {};
+  private queue: DeduplicatedQueue;
+  private disposed = false;
   private debouncedSync: DebouncedSync;
   private isSyncing = false;
   private isOnline = false;
@@ -71,28 +73,30 @@ export class SyncEngine {
   constructor(options: SyncEngineOptions) {
     this.db = options.db;
     this.writeSessionFn = options.writeSessionFn;
-    this.getOnlineStatus = options.getOnlineStatus ?? (() => true);
-    this.onOnlineChange = options.onOnlineChange ?? (() => () => {});
+    this.isOnline = options.getOnlineStatus?.() ?? true;
+    this.getOnlineStatus = options.getOnlineStatus ?? (() => this.isOnline);
     this.opts = {
       debounceMs: options.debounceMs ?? 10_000, maxWaitMs: options.maxWaitMs ?? 30_000,
       baseBackoffMs: options.baseBackoffMs ?? 1_000, maxBackoffMs: options.maxBackoffMs ?? 3_600_000,
       maxRetries: options.maxRetries ?? 20, maxFlushDurationMs: options.maxFlushDurationMs ?? 30_000,
       pruneSyncedAfterDays: options.pruneSyncedAfterDays ?? 7,
     };
-    this.initQueue();
+    this.queue = new DeduplicatedQueue(this.db, this.opts);
+    this.queue.init();
     this.debouncedSync = new DebouncedSync({
       debounceMs: this.opts.debounceMs,
       maxWaitMs: this.opts.maxWaitMs,
       flushFn: () => this.flush()
     });
-    this.onOnlineChange = options.onOnlineChange ?? (() => () => {});
-    this.onOnlineChange((o) => { this.isOnline = o; if (o) this.triggerSync(); });
-    this.initQueue();
+    this.unsubscribeOnline = options.onOnlineChange?.(online => this.setOnline(online)) ?? (() => {});
   }
 
-  private initQueue(): void {
-    this.db.exec(`CREATE TABLE IF NOT EXISTS sync_queue (user_id TEXT NOT NULL, date TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', retry_count INTEGER NOT NULL DEFAULT 0, next_retry_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, date))`);
-    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_sync_queue_status_next_retry ON sync_queue(status, next_retry_at)`);
+  /** The caller owns the database connection. Stop callbacks before closing it. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.debouncedSync.cancel();
+    this.unsubscribeOnline();
   }
 
   upsertRecord(userId: string, date: string, payload: any): void {
@@ -100,15 +104,15 @@ export class SyncEngine {
     this.db.prepare(`INSERT INTO sync_queue (user_id, date, payload_json, status, retry_count, next_retry_at, created_at, updated_at) VALUES (?, ?, ?, CASE WHEN (SELECT status FROM sync_queue WHERE user_id=? AND date=?)= 'synced' THEN 'pending' ELSE COALESCE((SELECT status FROM sync_queue WHERE user_id=? AND date=?), 'pending') END, COALESCE((SELECT retry_count FROM sync_queue WHERE user_id=? AND date=?),0), COALESCE((SELECT next_retry_at FROM sync_queue WHERE user_id=? AND date=?), NULL), ?, ?) ON CONFLICT(user_id, date) DO UPDATE SET payload_json=excluded.payload_json, status=CASE WHEN sync_queue.status='synced' THEN 'pending' ELSE sync_queue.status END, updated_at=excluded.updated_at`).run(userId, date, JSON.stringify(payload), userId, date, userId, date, userId, date, Date.now(), Date.now());
   }
 
-  getReadyPendingRows() { return this.db.prepare(`SELECT * FROM sync_queue WHERE status='pending' AND (next_retry_at IS NULL OR next_retry_at<=?) ORDER BY created_at ASC`).all(Date.now()); }
+  getReadyPendingRows(): QueueRow[] { return this.db.prepare(`SELECT * FROM sync_queue WHERE status='pending' AND (next_retry_at IS NULL OR next_retry_at<=?) ORDER BY created_at ASC`).all(Date.now()) as QueueRow[]; }
   getFailedRows() { return this.db.prepare(`SELECT * FROM sync_queue WHERE status='failed' ORDER BY updated_at ASC`).all(); }
   getStuckSyncingRows() { return this.db.prepare(`SELECT * FROM sync_queue WHERE status='syncing' ORDER BY updated_at ASC`).all(); }
   markSyncingRow(uid: string, d: string) { this.db.prepare(`UPDATE sync_queue SET status='syncing', updated_at=? WHERE user_id=? AND date=?`).run(Date.now(), uid, d); }
   markSyncedRow(uid: string, d: string) { this.db.prepare(`UPDATE sync_queue SET status='synced', next_retry_at=NULL, updated_at=? WHERE user_id=? AND date=?`).run(Date.now(), uid, d); }
-  getRow(uid: string, d: string) { return this.db.prepare(`SELECT * FROM sync_queue WHERE user_id=? AND date=?`).get(uid, d); }
+  getRow(uid: string, d: string): QueueRow | undefined { return this.db.prepare(`SELECT * FROM sync_queue WHERE user_id=? AND date=?`).get(uid, d) as QueueRow | undefined; }
   pruneOldSyncedRows() { return this.db.prepare(`DELETE FROM sync_queue WHERE status='synced' AND updated_at<?`).run(Date.now() - 7*24*60*60*1000).changes; }
 
-  pushRecord(uid: string, date: string, deviceId: string, session: any): void {
+  pushRecord(uid: string, date: string, deviceId: string, session: DesktopSyncPayload): void {
     const now = Date.now();
     const payloadJson = JSON.stringify({ userId: uid, date, deviceId, session });
     this.db.prepare(
@@ -121,11 +125,11 @@ export class SyncEngine {
     ).run(uid, date, payloadJson, now, now);
   }
 
-  triggerSync() { if (!this.isOnline) return; this.debouncedSync.trigger(); }
-  setOnline(o: boolean) { this.isOnline = o; if (o) { this.requeueStuckSyncingRows(); this.resetFailedRows(); this.triggerSync(); } }
+  triggerSync() { if (this.disposed || !this.isOnline || !this.getOnlineStatus()) return; this.debouncedSync.trigger(); }
+  setOnline(o: boolean) { if (this.disposed) return; this.isOnline = o; if (o) { this.requeueStuckSyncingRows(); this.resetFailedRows(); this.triggerSync(); } }
 
   async flushQueue(): Promise<void> {
-    if (!this.getOnlineStatus() || this.isSyncing) return;
+    if (this.disposed || !this.isOnline || !this.getOnlineStatus() || this.isSyncing) return;
     this.isSyncing = true; const fs = Date.now();
     try { let p = this.getReadyPendingRows(); while (p.length) { if (Date.now() - fs > 30_000) { console.warn('[SyncEngine] Flush timeout'); break; } for (const it of p) { this.markSyncingRow(it.user_id, it.date); try { const p2 = JSON.parse(it.payload_json); await this.writeSessionFn(p2.userId, p2.date, p2.deviceId, p2.session); this.markSyncedRow(it.user_id, it.date); } catch (e) { this.incRetryRow(it.user_id, it.date, e instanceof Error ? e.message : String(e)); } } p = this.getReadyPendingRows(); } } finally { this.isSyncing = false; this.pruneOldSyncedRows(); }
   }
@@ -140,9 +144,17 @@ export class SyncEngine {
 
   // Public API
   flush(): Promise<void> { return this.flushQueue(); }
-  push(uid: string, date: string, deviceId: string, session: any): void { this.pushRecord(uid, date, deviceId, session); }
-  getQueueStatus() { return { status: 'pending', pending: 0, synced: 0, failed: 0, isSyncing: this.isSyncing, isOnline: this.isOnline }; }
-  resolveConflict(userId: string, date: string, deviceId: string, session: any): Promise<void> { return this.writeSessionFn(userId, date, deviceId, session); }
-  getPendingCount(): number { return this.getFailedRows().length; }
-  getSyncedCount(): number { return this.getStuckSyncingRows().length; }
+  push(uid: string, date: string, deviceId: string, session: DesktopSyncPayload): void { this.pushRecord(uid, date, deviceId, session); }
+  getQueueStatus() {
+    const stats = this.queue.getStats();
+    return {
+      ...stats,
+      total: stats.pending + stats.syncing + stats.synced + stats.failed,
+      isSyncing: this.isSyncing,
+      isOnline: this.isOnline && this.getOnlineStatus(),
+    };
+  }
+  resolveConflict(userId: string, date: string, deviceId: string, session: DesktopSyncPayload): Promise<void> { return this.writeSessionFn(userId, date, deviceId, session); }
+  getPendingCount(): number { return this.getQueueStatus().pending; }
+  getSyncedCount(): number { return this.getQueueStatus().synced; }
 }

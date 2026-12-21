@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { SyncEngine } from '../sync';
 import type { DesktopSyncPayload } from '@cognitrack/shared';
@@ -17,11 +17,6 @@ const mockRead = vi.fn().mockResolvedValue(null);
 
 function makeDb(): Database.Database {
   return new Database(':memory:');
-}
-
-function setupQueue(db: Database.Database): void {
-  db.exec(`CREATE TABLE IF NOT EXISTS sync_queue (user_id TEXT NOT NULL, date TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', retry_count INTEGER NOT NULL DEFAULT 0, next_retry_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, date))`);
-  db.exec(`CREATE INDEX IF NOT EXISTS idx_sync_queue_status_next_retry ON sync_queue(status, next_retry_at)`);
 }
 
 // ─── Shared test fixture ────────────────────────────────────────────────────────
@@ -77,11 +72,12 @@ describe('SyncEngine', () => {
     mockRead.mockResolvedValue(null);
 
     db = makeDb();
-    setupQueue(db);
     writeSessionFn = async (userId, date, deviceId, session) => {
       await mockWrite(userId, date, deviceId, session);
     };
   });
+
+  afterEach(() => { db.close(); });
 
   it('push() enqueues while offline and does not call Firestore', async () => {
     const engine = new SyncEngine({
@@ -95,6 +91,8 @@ describe('SyncEngine', () => {
 
     const stats = qStats(db);
     expect(stats.pending).toBe(1);
+    expect(engine.getQueueStatus()).toMatchObject({ pending: 1, syncing: 0, synced: 0, failed: 0, total: 1 });
+    expect(engine.getPendingCount()).toBe(1);
     expect(mockWrite).not.toHaveBeenCalled();
   });
 
@@ -112,14 +110,13 @@ describe('SyncEngine', () => {
     const stats = qStats(db);
     expect(stats.synced).toBe(1);
     expect(stats.pending).toBe(0);
+    expect(engine.getQueueStatus()).toMatchObject({ pending: 0, syncing: 0, synced: 1, failed: 0, total: 1 });
+    expect(engine.getSyncedCount()).toBe(1);
     expect(mockWrite).toHaveBeenCalledOnce();
     expect(mockWrite).toHaveBeenCalledWith('u1', '2026-04-19', 'd1', mockSession);
   });
 
   it('flush() marks item failed on network error and preserves message', async () => {
-    const originalHandlers = process.listeners('unhandledRejection');
-    process.removeAllListeners('unhandledRejection');
-
     mockWrite.mockImplementation(() => Promise.reject(new Error('Network error')));
     const engine = new SyncEngine({
       db,
@@ -129,8 +126,6 @@ describe('SyncEngine', () => {
     });
     engine.push('u1', '2026-04-19', 'd1', mockSession);
     await engine.flush();
-
-    for (const h of originalHandlers) process.on('unhandledRejection', h);
 
     const stats = qStats(db);
     // After 1 failure, row stays pending with backoff (maxRetries=20 before 'failed')
@@ -154,14 +149,14 @@ describe('SyncEngine', () => {
     expect(mockWrite).not.toHaveBeenCalled();
   });
 
-  it('resolveConflict calls writeSessionFn', () => {
+  it('resolveConflict calls writeSessionFn', async () => {
     const engine = new SyncEngine({
       db,
       writeSessionFn,
       getOnlineStatus: () => true,
       onOnlineChange: () => () => {},
     });
-    engine.resolveConflict('u1', '2026-04-19', 'd1', mockSession);
+    await engine.resolveConflict('u1', '2026-04-19', 'd1', mockSession);
     expect(mockWrite).toHaveBeenCalledWith('u1', '2026-04-19', 'd1', mockSession);
   });
 
@@ -184,4 +179,41 @@ describe('SyncEngine', () => {
     expect(stats.pending).toBe(0);
     expect(mockWrite).toHaveBeenCalledTimes(3);
   });
+  it('preserves queued data across engine initialization', async () => {
+    const first = new SyncEngine({ db, writeSessionFn });
+    first.setOnline(false);
+    first.push('u1', '2026-04-19', 'd1', mockSession);
+    first.dispose();
+
+    const second = new SyncEngine({ db, writeSessionFn });
+    expect(second.getPendingCount()).toBe(1);
+    await second.flush();
+    expect(second.getSyncedCount()).toBe(1);
+    expect(mockWrite).toHaveBeenCalledOnce();
+    expect(mockWrite).toHaveBeenCalledWith('u1', '2026-04-19', 'd1', mockSession);
+    second.dispose();
+  });
+
+  it('explicit offline state blocks the default writer', async () => {
+    const engine = new SyncEngine({ db, writeSessionFn });
+    engine.setOnline(false);
+    engine.push('u1', '2026-04-19', 'd1', mockSession);
+    await engine.flush();
+    expect(mockWrite).not.toHaveBeenCalled();
+    expect(engine.getQueueStatus().isOnline).toBe(false);
+    engine.dispose();
+  });
+
+  it('disposal releases the online listener and prevents a later flush', async () => {
+    const unsubscribe = vi.fn();
+    const engine = new SyncEngine({
+      db, writeSessionFn, onOnlineChange: () => unsubscribe,
+    });
+    engine.push('u1', '2026-04-19', 'd1', mockSession);
+    engine.dispose();
+    await engine.flush();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(mockWrite).not.toHaveBeenCalled();
+  });
+
 });
