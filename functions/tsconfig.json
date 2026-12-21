@@ -10,7 +10,9 @@
     "strict": true,
     "target": "es2022",
     "skipLibCheck": true,
-    "types": ["node", "jest"]
+    "types": [
+      "node"
+    ]
   },
   "compileOnSave": true,
   "include": [
