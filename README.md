@@ -159,7 +159,7 @@ Windows / macOS (desktop agent)
 | Tool | Version | Required for |
 |---|---|---|
 | Flutter SDK | ≥ 3.3.0 | Android / iOS mobile agent |
-| Node.js | 20 LTS | Desktop agent + Cloud Functions |
+| Node.js | 22 LTS | Workspace build, tests and Cloud Functions |
 | pnpm | 9.x | Monorepo dependency management |
 | Java | 17 | Android builds |
 | Git | any | Cloning the monorepo |
@@ -243,14 +243,16 @@ FIREBASE_APP_ID=1:618151348931:web:c451f2c5cda94d82e8b076
 ### Step 3 — Run in development
 
 ```bash
-cd apps/desktop
-pnpm dev
+# From the repository root
+pnpm dev:desktop
 ```
 
-This starts three processes in parallel:
-- **Vite** — bundles the renderer on `:5173`
-- **tsc --watch** — compiles the main process TypeScript
-- **Electron** — launches the app (tray only, no window)
+This builds the shared packages, type-checks the main process and renderer,
+generates the public Firebase Web configuration, rebuilds SQLite for Electron,
+then starts Vite and the desktop agent. Vite reloads renderer edits. Restart the
+command after changing main-process source. The build-generated configuration
+is included in the desktop artifact; the original .env and OAuth secrets are
+never bundled.
 
 ### Step 4 — Sign in
 
@@ -259,7 +261,7 @@ Click the **CogniTrack tray icon** (bottom-right on Windows, top menu bar on mac
 - **Continue with Google** — opens a Firebase OAuth popup window (recommended)
 - **Sign In with Email** — use the same email/password as your Android account
 
-> Sign in with the **same account** you created on Android. The `uid` links both devices.
+> The desktop shell is currently under repair. Renderer sign-in alone does not authenticate the Electron main process. Tracking and Firestore writes stay disabled until a matching authenticated main-process account is present. Cross-device authentication and account isolation will be completed in the next module.
 
 ### Step 5 — macOS only: grant Accessibility permission
 
@@ -487,9 +489,8 @@ pnpm install
 
 # 2. Build shared packages (required before first desktop run)
 pnpm --filter @cognitrack/shared build
-pnpm --filter @cognitrack/cognitive-engine build
-pnpm --filter @cognitrack/sync-engine build
 pnpm --filter @cognitrack/api-client build
+pnpm --filter @cognitrack/sync-engine build
 
 # 3. Run desktop agent (Vite + TSC watch + Electron, hot reload)
 cd apps/desktop && pnpm dev
@@ -508,7 +509,7 @@ firebase deploy --only firestore
 
 | Command | Description |
 |---|---|
-| `pnpm dev` | Dev mode — Vite + TSC watch + Electron |
+| `pnpm dev` | Build and rebuild native modules, then run Vite + Electron |
 | `pnpm build` | Compile TypeScript + bundle renderer |
 | `pnpm dist` | Windows x64 — NSIS installer + portable |
 | `pnpm dist:arm64` | Windows ARM64 — Snapdragon X |
