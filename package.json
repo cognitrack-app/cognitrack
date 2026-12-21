@@ -3,22 +3,24 @@
   "private": true,
   "version": "1.0.0",
   "engines": {
-    "node": ">=22",
-    "pnpm": ">=8"
+    "node": ">=22 <23",
+    "pnpm": ">=9 <10"
   },
   "scripts": {
-    "dev:mobile": "pnpm --filter @cognitrack/mobile start",
-    "dev:desktop": "pnpm --filter @cognitrack/desktop start",
+    "dev:desktop": "pnpm build:core && pnpm --filter @cognitrack/desktop dev",
     "dev:functions": "pnpm --filter cognitrack-functions build:watch",
     "build:shared": "pnpm --filter @cognitrack/shared build",
     "build:functions": "pnpm build:shared && pnpm --filter cognitrack-functions build",
-    "build:all": "pnpm build:shared && pnpm -r --filter=!@cognitrack/shared build",
+    "build:all": "pnpm build:core && pnpm --filter cognitrack-functions build && pnpm --filter @cognitrack/desktop build",
     "emulators": "firebase emulators:start",
     "deploy:functions": "firebase deploy --only functions",
     "deploy:firestore": "firebase deploy --only firestore",
-    "deploy:all": "firebase deploy"
+    "deploy:all": "firebase deploy",
+    "build:core": "pnpm build:shared && pnpm --filter @cognitrack/api-client build && pnpm --filter @cognitrack/sync-engine build",
+    "test": "pnpm build:core && pnpm --filter @cognitrack/shared test && pnpm --filter @cognitrack/api-client test && pnpm --filter @cognitrack/sync-engine test && pnpm --filter cognitrack-functions test"
   },
   "devDependencies": {
     "vitest": "^2.1.9"
-  }
+  },
+  "packageManager": "pnpm@9.15.9"
 }
