@@ -8,7 +8,9 @@
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json && node scripts/write-firebase-config.cjs && vite build",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
-    "rebuild-natives": "electron-rebuild -f -w better-sqlite3"
+    "rebuild-natives": "electron-rebuild -f -w better-sqlite3",
+    "smoke": "node scripts/smoke.cjs",
+    "smoke:storage": "node scripts/run-storage-smoke.cjs"
   },
   "dependencies": {
     "@cognitrack/api-client": "workspace:*",
