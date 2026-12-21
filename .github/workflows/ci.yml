@@ -26,6 +26,10 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # node-gyp@9.4.1 requires Python distutils when building better-sqlite3 on macOS.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:all
       - run: pnpm test
@@ -40,6 +44,10 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # node-gyp@9.4.1 requires Python distutils when building better-sqlite3 on macOS.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:core
       - run: pnpm --filter @cognitrack/desktop build
