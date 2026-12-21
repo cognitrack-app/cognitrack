@@ -9,11 +9,17 @@
       "import": "./dist/index.js",
       "require": "./dist/index.js",
       "types": "./dist/index.d.ts"
+    },
+    "./firebase-config": {
+      "types": "./dist/firebaseConfig.d.ts",
+      "import": "./dist/firebaseConfig.js",
+      "require": "./dist/firebaseConfig.js"
     }
   },
   "scripts": {
     "build": "tsc",
-    "clean": "rm -rf dist"
+    "clean": "rm -rf dist",
+    "test": "node --test test/*.test.cjs"
   },
   "dependencies": {
     "firebase": "^10.12.2",

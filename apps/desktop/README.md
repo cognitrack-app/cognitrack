@@ -57,25 +57,45 @@ Stores detailed application usage data for each session:
 
 ### Prerequisites
 
-- Node.js (v16 or later)
-- npm or yarn
+- Node.js 22 and pnpm 9 (run from the monorepo root).
+- A public Firebase Web app configuration in `apps/desktop/.env` or environment variables.
 
-### Setup
-
-```bash
-# Install dependencies
-npm install
-
-# Start development server
-npm run dev:desktop
-```
-
-### Building
+### Setup and build
 
 ```bash
-# Build for production
-npm run build:desktop
+pnpm install --frozen-lockfile
+pnpm dev:desktop
 ```
+
+Use `pnpm build:all` for the workspace build and `pnpm test` for the Node.js
+test suites **before** rebuilding the native SQLite addon for Electron.
+The desktop build validates configuration and produces a public-settings-only
+`dist-electron/firebase-config.json`. Both Electron and Vite use those values;
+do not include the full .env or service-account credentials in packages.
+
+Development runs Vite with renderer hot reload. Restart after main-process changes.
+A signed-out desktop must leave tracking paused. A renderer UID signal does not
+grant the main process a Firebase session. The separate authentication module
+must complete that handoff before enabling cross-device collection.
+
+### Startup smoke tests
+
+Use the synthetic environment from `.github/workflows/ci.yml` (project
+`demo-cognitrack`) to build before executing:
+
+```bash
+pnpm build:all
+pnpm test
+pnpm --filter @cognitrack/desktop rebuild-natives
+pnpm --filter @cognitrack/desktop smoke:storage
+pnpm --filter @cognitrack/desktop smoke
+```
+
+The storage smoke runs Electron's embedded Node runtime against an isolated
+SQLite database. The GUI smoke uses an isolated temporary application profile,
+checks the real signed-out shell/preload/IPC and performs the synthetic storage
+test. Neither test signs in or writes to Firestore. The GUI test requires a
+display-capable Electron execution environment.
 
 ## API Endpoints
 

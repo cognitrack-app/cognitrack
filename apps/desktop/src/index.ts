@@ -1,16 +1,16 @@
-// Load environment variables BEFORE any Firebase-dependent imports
-import 'dotenv/config';
-import fs from 'fs';
+// Load the build-generated settings BEFORE any Firebase-dependent imports.
+import './electron/main/loadFirebaseConfig';
 import path from 'path';
-import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, net } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, net, dialog } from 'electron';
 import { registerIpcHandlers } from './electron/main/ipcHandlers';
 import { SQLiteStore } from './electron/main/sqliteStore';
 import { ActiveWindowTracker } from './electron/main/activeWindowTracker';
 import { waitForAuth, getTodayDateString } from './electron/main/utils';
 import { getDeviceId } from './electron/main/deviceId';
 import { processBatch } from './electron/main/batchProcessor';
-import { SyncEngine } from '@cognitrack/sync-engine';
-import { registerDevice, onAuthChange } from '@cognitrack/api-client';
+import type { SyncEngine } from '@cognitrack/sync-engine';
+import { openDesktopSync } from './electron/main/desktopSync';
+import { registerDevice, onAuthChange, getCurrentUser, writeDesktopSession } from '@cognitrack/api-client';
 import { ensureAccessibilityPermission } from './electron/main/macPermissions';
 import {
   ADAPTIVE_SYNC_MIN_INTERVAL_MS,
@@ -19,18 +19,28 @@ import {
   ADAPTIVE_SYNC_VELOCITY_DELTA_THRESHOLD,
   ADAPTIVE_SYNC_JITTER_MS,
 } from '@cognitrack/shared';
-import { DebouncedSync, getOnlineStatus, onOnlineChange } from '@cognitrack/shared';
 import { HeartbeatSync } from '@cognitrack/sync-engine';
 
 // ── Module-level singletons (set once in whenReady) ─────────────────────────────
 
 let store:      SQLiteStore;
 let syncEngine: SyncEngine;
+let syncConnection: ReturnType<typeof openDesktopSync> | undefined;
+let trackingPermitted = false;
+let shutdownInProgress = false;
 let tracker:    ActiveWindowTracker;
 let mainWindow: BrowserWindow | null = null;
 let tray:       Tray | null = null;
 let userId:     string;
 let deviceId:   string;
+
+function hasAuthenticatedOwner(): boolean {
+  return Boolean(userId && getCurrentUser()?.uid === userId);
+}
+
+function canTrack(): boolean {
+  return !shutdownInProgress && trackingPermitted && hasAuthenticatedOwner();
+}
 
 // ── Single-instance lock ───────────────────────────────────────────────────────────
 //
@@ -46,15 +56,18 @@ if (!gotTheLock) {
 // ── App lifecycle ──────────────────────────────────────────────────────────────────
 
 app.whenReady().then(async () => {
+  if (!gotTheLock) return;
 
   // 1. Auto-launch on login
   // FIX: openAsHidden is macOS-only. On Windows, pass --hidden as a launch arg
   // and guard it in step 14. electron-builder's auto-launcher handles this arg.
-  app.setLoginItemSettings({
-    openAtLogin: true,
-    args:        ['--hidden'],
-    name:        'CogniTrack',
-  });
+  if (app.isPackaged) {
+    app.setLoginItemSettings({
+      openAtLogin: true,
+      args:        ['--hidden'],
+      name:        'CogniTrack',
+    });
+  }
 
   // 1b. macOS: hide Dock icon — CogniTrack is a tray-only agent.
   // app.dock is undefined on Windows so the optional chain is safe.
@@ -65,18 +78,19 @@ app.whenReady().then(async () => {
   // 2. SQLite — must be first; tracker writes events immediately
   store = new SQLiteStore();
 
-  // 3. Sync queue db in the same userData directory.
-  // FIX: Ensure the 'db' subdirectory exists before SyncEngine tries to open
-  // its file inside it. Without this, SyncEngine crashes on fresh installs
-  // because SQLiteStore only creates cognitrack.db's directory, not the parent.
-  const dbDir = path.join(app.getPath('userData'), 'db');
-  fs.mkdirSync(dbDir, { recursive: true });
-  const queueDbPath = path.join(dbDir, 'sync-queue.db');
-  syncEngine = new SyncEngine(queueDbPath as any);
-  let lastProcessedDate = getTodayDateString();
-
-
-
+  // 3. Keep the existing queue database and provide the typed write adapter.
+  // Authentication handoff is a separate module. A renderer-provided UID
+  // alone cannot authorize database writes.
+  syncConnection = openDesktopSync(path.join(app.getPath('userData'), 'db'), {
+    getOnlineStatus: () => hasAuthenticatedOwner() && net.isOnline(),
+    writeSessionFn: async (uid, date, id, payload) => {
+      if (!hasAuthenticatedOwner() || uid !== userId) {
+        throw new Error('[sync] No matching authenticated owner');
+      }
+      await writeDesktopSession(uid, date, id, payload);
+    },
+  });
+  syncEngine = syncConnection.engine;
 
   // 4. Active window tracker (no start yet — needs auth + permission first)
   tracker = new ActiveWindowTracker(store);
@@ -99,19 +113,24 @@ app.whenReady().then(async () => {
     tracker,
     syncEngine,
     () => tray?.setContextMenu(buildTrayMenu()),
-    () => userId,
+    () => hasAuthenticatedOwner() ? userId : '',
+    canTrack,
   );
 
   // 8. Load the renderer
-  if (app.isPackaged) {
-    mainWindow.loadFile(path.join(__dirname, '../dist-renderer/index.html'));
+  if (app.isPackaged || process.argv.includes('--local-renderer')) {
+    mainWindow.loadFile(path.join(__dirname, '../dist-renderer/index.html')).catch(console.error);
   } else {
-    mainWindow.loadURL('http://localhost:5173');
+    mainWindow.loadURL('http://127.0.0.1:5173').catch(console.error);
   }
 
-  // 9. Keep userId in sync for any post-auth token refreshes
+  // Stop collection if the authenticated main-process account changes.
   onAuthChange(user => {
-    if (user) userId = user.uid;
+    if (userId && user?.uid !== userId) {
+      trackingPermitted = false;
+      tracker.stop();
+      syncEngine.setOnline(false);
+    }
   });
 
   // 10. Wait for Firebase auth before doing anything network-related.
@@ -138,6 +157,13 @@ app.whenReady().then(async () => {
     }
   }
 
+  if (!hasAuthenticatedOwner()) {
+    // Module 2 will complete the authenticated renderer/main handoff.
+    // The local shell can open, but tracking and cloud writes remain disabled.
+    console.warn('[startup] Main process is not authenticated for the renderer account; tracking paused');
+    return;
+  }
+
   // 11. Register/update this device in Firestore
   deviceId = getDeviceId();
   await registerDevice(
@@ -152,7 +178,8 @@ app.whenReady().then(async () => {
   //     Returns true immediately on Windows/Linux (permission not needed).
   //     If denied on macOS, shows a branded dialog and returns false.
   const hasPermission = await ensureAccessibilityPermission();
-  if (hasPermission) {
+  trackingPermitted = hasPermission;
+  if (canTrack()) {
     tracker.start();
     // Refresh tray menu now that tracker is running — buildTrayMenu() was
     // called during createTray() before tracker.start(), so the initial label
@@ -165,53 +192,35 @@ app.whenReady().then(async () => {
   // 14. Hourly batch: compute cognitive metrics and sync to Firestore
   scheduleAdaptiveBatch();
 
-  // 15. Event-triggered debounced sync (ENG-01): flush on every event write,
-  //     debounced to batch rapid events, forced flush after maxWait.
-  const debouncedSync = new DebouncedSync({
-    debounceMs: 10_000,     // 10s debounce
-    maxWaitMs: 30_000,      // 30s max wait
-    flushFn: async () => {  // flush only if online
-      if (getOnlineStatus()) {
-        await processBatch(store, syncEngine, userId, deviceId, mainWindow, tracker, lastProcessedDate);
-      }
-    },
-  });
-
-  // Register online/offline listeners to trigger sync engine flush
-  const cleanupOnlineListener = onOnlineChange((online) => {
-    if (online) {
-      debouncedSync.trigger();
-    }
-  });
-
-  // Listen for network online/offline events
-  (net as any).on('online', () => {
-    debouncedSync.trigger();
-  });
-  (net as any).on('offline', () => {
-    // optionally handle offline state
-  });
-
+  // Network availability is checked through net.isOnline() on each
+  // scheduled batch. Electron 30's net module has no online/offline events.
   // 15b. Heartbeat sync for idle devices (ENG-16): sends lastSeen update every 6 hours
-  const heartbeat = HeartbeatSync.create({
+  HeartbeatSync.create({
     deviceId,
     platform: process.platform as 'win32' | 'darwin',
     appVersion: app.getVersion(),
     updateDeviceLastSeen: async () => {
+      if (!hasAuthenticatedOwner()) return { success: false };
       await registerDevice(
         userId, deviceId, process.platform as 'win32' | 'darwin', 'CogniTrack Desktop', app.getVersion(),
       );
       return { success: true };
     },
   });
-  heartbeat.start();
 
   // 16. If launched with --hidden (OS startup item), ensure popover stays closed
   if (process.argv.includes('--hidden')) {
     mainWindow?.hide();
   }
 
-  console.log(`[startup] CogniTrack ready — userId=${userId} deviceId=${deviceId}`);
+  console.log('[startup] CogniTrack ready');
+}).catch(error => {
+  console.error('[startup] Failed:', error);
+  dialog.showErrorBox('CogniTrack startup failed', error instanceof Error ? error.message : String(error));
+  tracker?.stop();
+  syncConnection?.close();
+  store?.close();
+  app.exit(1);
 });
 
 // ── Shutdown ─────────────────────────────────────────────────────────────────────────────
@@ -223,16 +232,35 @@ app.whenReady().then(async () => {
 // runs. The final batch (the most important one) was silently skipped on every
 // quit. Fix: e.preventDefault() blocks the OS quit, we run cleanup in an IIFE,
 // then call app.exit(0) which bypasses before-quit to avoid re-emission.
-app.on('before-quit', (e) => {
-  e.preventDefault();
-  (async () => {
-    console.log('[shutdown] Running final batch before quit…');
-    if (store && syncEngine && userId && deviceId) {
-      await processBatch(store, syncEngine, userId, deviceId, mainWindow, tracker).catch(console.error);
+app.on('before-quit', (event) => {
+  event.preventDefault();
+  if (shutdownInProgress) return;
+  shutdownInProgress = true;
+  tracker?.stop();
+  void (async () => {
+    // A disconnected cloud writer must not keep the application alive forever.
+    // If the deadline expires, leave SQLite's WAL and queue for startup recovery.
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (store && syncEngine && hasAuthenticatedOwner() && deviceId) {
+        await Promise.race([
+          processBatch(store, syncEngine, userId, deviceId, mainWindow, tracker),
+          new Promise<void>(resolve => {
+            timer = setTimeout(() => { timedOut = true; resolve(); }, 5_000);
+          }),
+        ]);
+      }
+    } catch (error) {
+      console.error('[shutdown] Final batch failed:', error);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (!timedOut && !syncEngine?.getQueueStatus().isSyncing) {
+        syncConnection?.close();
+      }
+      store?.close();
+      app.exit(0);
     }
-    tracker?.stop();
-    store?.close();
-    app.exit(0); // bypasses before-quit to avoid recursion
   })();
 });
 
@@ -327,10 +355,8 @@ function showPopover(): void {
 // ── System tray ───────────────────────────────────────────────────────────────────────
 
 function createTray(): Tray {
-  // macOS menu bar icons must be named *Template.png so Electron auto-inverts
-  // them for dark/light mode. Windows uses the full-colour PNG.
-  const isMac     = process.platform === 'darwin';
-  const iconName  = isMac ? 'tray-iconTemplate.png' : 'tray-icon.png';
+  // The monorepo ships tray-icon.png on both platforms.
+  const iconName  = 'tray-icon.png';
   const iconPath  = app.isPackaged
     ? path.join(process.resourcesPath, 'assets', iconName)
     : path.join(__dirname, '../assets', iconName);
@@ -362,10 +388,11 @@ function buildTrayMenu(): Menu {
     { type: 'separator' },
     {
       label: isTracking ? 'Pause Tracking' : 'Resume Tracking',
+      enabled: isTracking || canTrack(),
       click: () => {
         if (tracker?.isRunning()) {
           tracker.stop();
-        } else {
+        } else if (canTrack()) {
           tracker?.start();
         }
         tray?.setContextMenu(buildTrayMenu());
@@ -418,6 +445,7 @@ function scheduleAdaptiveBatch(): void {
   };
 
   const runBatch = async (): Promise<void> => {
+    if (!hasAuthenticatedOwner() || shutdownInProgress) return;
     const currentDate = getTodayDateString();
 
     // DAY ROLLOVER: If date changed, process previous day first

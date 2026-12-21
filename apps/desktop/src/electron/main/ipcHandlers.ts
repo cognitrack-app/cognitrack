@@ -25,6 +25,7 @@ export function registerIpcHandlers(
   // Getter instead of a captured value so we always read the post-auth UID
   // even though registerIpcHandlers() is called before sign-in completes.
   getUserId: () => string,
+  canTrack: () => boolean,
 ): void {
 
   // ── Tracker lifecycle ───────────────────────────────────────────────────────
@@ -40,6 +41,7 @@ export function registerIpcHandlers(
   });
 
   ipcMain.handle('tracker:resume', () => {
+    if (!canTrack()) return { isTracking: false };
     tracker.start();
     refreshTray(); // update tray context menu label immediately
     return { isTracking: true };
@@ -49,7 +51,7 @@ export function registerIpcHandlers(
 
   ipcMain.handle('tray:getStats', () => {
     const today   = getTodayDateString();
-    const metrics = store.getDailyMetrics(today);
+    const metrics = getUserId() ? store.getDailyMetrics(today) : null;
     return {
       isTracking:          tracker.isRunning(),
       cognitiveLoadPct:    metrics?.cognitiveLoadPct    ?? 0,
@@ -60,6 +62,7 @@ export function registerIpcHandlers(
   });
 
   ipcMain.handle('sessions:getRange', (_event, userId: string, from: string, to: string) => {
+    if (!getUserId() || getUserId() !== userId) return [];
     return store.getSessionsInRange(userId, from, to);
   });
 

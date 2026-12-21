@@ -2,9 +2,8 @@ import { powerMonitor } from 'electron';
 import { normalizeAppId, resolveCategory } from '@cognitrack/shared';
 import type { SQLiteStore } from './sqliteStore';
 
-// active-win v8 is ESM-only; we import it dynamically once at startup.
-// The type import is fine at compile time.
-import type { Result as ActiveWinResult } from 'active-win';
+// Lazily load active-win so native activity collection starts only when needed.
+import type { Result as ActiveWinResult } from 'active-win' with { 'resolution-mode': 'import' };
 
 const POLL_INTERVAL_MS = 5_000; // 5-second poll (PRD spec)
 const IDLE_THRESHOLD_S = 60; // 60s of no input = idle / break
@@ -16,7 +15,7 @@ const ACTIVE_WIN_RETRY_BASE_MS = 1000;
 let activeWin: (() => Promise<ActiveWinResult | undefined>) | null = null;
 
 /**
- * Lazily loads active-win (ESM) at runtime.
+ * Lazily loads active-win at runtime.
  * Caches the function so the dynamic import only runs once.
  */
 async function getActiveWin(): Promise<() => Promise<ActiveWinResult | undefined>> {
