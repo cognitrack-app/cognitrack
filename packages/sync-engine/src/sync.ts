@@ -126,12 +126,40 @@ export class SyncEngine {
   }
 
   triggerSync() { if (this.disposed || !this.isOnline || !this.getOnlineStatus()) return; this.debouncedSync.trigger(); }
-  setOnline(o: boolean) { if (this.disposed) return; this.isOnline = o; if (o) { this.requeueStuckSyncingRows(); this.resetFailedRows(); this.triggerSync(); } }
+  setOnline(o: boolean) { if (this.disposed) return; this.isOnline = o; if (o) { if (!this.isSyncing) { this.requeueStuckSyncingRows(); this.resetFailedRows(); } this.triggerSync(); } }
 
   async flushQueue(): Promise<void> {
-    if (this.disposed || !this.isOnline || !this.getOnlineStatus() || this.isSyncing) return;
-    this.isSyncing = true; const fs = Date.now();
-    try { let p = this.getReadyPendingRows(); while (p.length) { if (Date.now() - fs > 30_000) { console.warn('[SyncEngine] Flush timeout'); break; } for (const it of p) { this.markSyncingRow(it.user_id, it.date); try { const p2 = JSON.parse(it.payload_json); await this.writeSessionFn(p2.userId, p2.date, p2.deviceId, p2.session); this.markSyncedRow(it.user_id, it.date); } catch (e) { this.incRetryRow(it.user_id, it.date, e instanceof Error ? e.message : String(e)); } } p = this.getReadyPendingRows(); } } finally { this.isSyncing = false; this.pruneOldSyncedRows(); }
+    const canFlush = () => !this.disposed && this.isOnline && this.getOnlineStatus();
+    if (!canFlush() || this.isSyncing) return;
+    this.isSyncing = true;
+    const started = Date.now();
+    try {
+      while (canFlush()) {
+        const pending = this.getReadyPendingRows();
+        if (!pending.length) break;
+        for (const row of pending) {
+          if (!canFlush() || Date.now() - started > this.opts.maxFlushDurationMs) return;
+          this.markSyncingRow(row.user_id, row.date);
+          try {
+            const payload = JSON.parse(row.payload_json);
+            if (payload.userId !== row.user_id || payload.date !== row.date) {
+              throw new Error('Queue envelope does not match stored ownership');
+            }
+            await this.writeSessionFn(payload.userId, payload.date, payload.deviceId, payload.session);
+            // Disposal can close this connection while the network request is in flight.
+            // Leave a syncing row for startup recovery rather than acknowledge it late.
+            if (this.disposed) return;
+            this.markSyncedRow(row.user_id, row.date);
+          } catch (error) {
+            if (this.disposed) return;
+            this.incRetryRow(row.user_id, row.date, error instanceof Error ? error.message : String(error));
+          }
+        }
+      }
+    } finally {
+      this.isSyncing = false;
+      if (!this.disposed) this.pruneOldSyncedRows();
+    }
   }
 
   updateStatusRow(u: string, d: string, s: string, e?: string, n?: number) { this.db.prepare(`UPDATE sync_queue SET status=?, updated_at=?, attempts=attempts+${s==='failed'?1:0}, error=?, next_retry_at=? WHERE user_id=? AND date=?`).run(s, Date.now(), e??null, n??null, u, d); }
