@@ -17,7 +17,7 @@
     "deploy:firestore": "firebase deploy --only firestore",
     "deploy:all": "firebase deploy",
     "build:core": "pnpm build:shared && pnpm --filter @cognitrack/api-client build && pnpm --filter @cognitrack/sync-engine build",
-    "test": "pnpm build:core && pnpm --filter @cognitrack/shared test && pnpm --filter @cognitrack/api-client test && pnpm --filter @cognitrack/sync-engine test && pnpm --filter cognitrack-functions test"
+    "test": "pnpm build:core && pnpm --filter @cognitrack/shared test && pnpm --filter @cognitrack/api-client test && pnpm --filter @cognitrack/sync-engine test && pnpm --filter cognitrack-functions test && pnpm --filter @cognitrack/desktop test:account"
   },
   "devDependencies": {
     "vitest": "^2.1.9"

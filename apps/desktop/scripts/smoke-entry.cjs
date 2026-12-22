@@ -43,16 +43,19 @@ app.once('browser-window-created', (_event, win) => {
       assert.deepEqual(await win.webContents.executeJavaScript('window.electronAPI.resumeTracking()'),
         { isTracking: false });
       assert.equal(await win.webContents.executeJavaScript('window.electronAPI.syncMobileData()'), null);
-      for (const filename of ['cognitrack.db', 'sync-queue.db']) {
-        assert.ok(fs.existsSync(path.join(profile, 'db', filename)));
-      }
+      assert.equal(fs.existsSync(path.join(profile, 'db')), false);
+      assert.equal(fs.existsSync(path.join(profile, 'accounts-v1')), false);
+      const auth = await win.webContents.executeJavaScript('window.electronAPI.getAuthState()');
+      assert.ok(auth.revision >= 0, 'Main process must trust this renderer');
+      assert.equal(auth.session, null);
       console.log('[smoke] Real Electron main, renderer, preload, IPC and signed-out startup passed');
 
       // A raw UID signal is insufficient to start tracking or upload.
-      await win.webContents.executeJavaScript("window.electronAPI.signIn('fixture-unverified-user-id')");
+      await assert.rejects(win.webContents.executeJavaScript("window.electronAPI.signIn('fixture-unverified-user-id')"));
       await new Promise(resolve => setTimeout(resolve, 200));
       assert.deepEqual(await win.webContents.executeJavaScript('window.electronAPI.resumeTracking()'),
         { isTracking: false });
+      assert.equal(fs.existsSync(path.join(profile, 'accounts-v1')), false);
       await exerciseStorage(profile);
       clearTimeout(timeout);
       app.quit();
