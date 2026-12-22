@@ -1,76 +1,38 @@
-import type { AppEvent, BreakEvent } from '@cognitrack/shared';
-import { MIN_BREAK_MS, STRUCTURED_BREAK_MIN, SLEEP_BREAK_MIN } from '@cognitrack/shared';
+import type { BreakEvent } from '@cognitrack/shared';
+import { MIN_BREAK_MS } from '@cognitrack/shared';
+import type { DesktopRawEvent } from './sqliteStore';
 
-/**
- * Extracts BreakEvent[] from a sorted day's AppEvent array.
- *
- * Algorithm:
- *  - An `idle` event marks the START of a break (one idle per session after
- *    the isIdle guard in activeWindowTracker.ts).
- *  - The break ends when the next `switch` event arrives, or at Date.now()
- *    if no further switch is recorded (user went offline for the evening).
- *  - Breaks shorter than 5 minutes are dropped (micro-pauses, not breaks).
- *  - `debt_before` / `debt_after` are taken from the hourlyDebt array produced
- *    by calculateCognitiveDebt(), using the hour bucket of the break start/end.
- *  - Activity type is classified by duration:
- *      IDLE       →  5–19 min  (unintentional short idle)
- *      STRUCTURED → 20–479 min (deliberate break or lunch)
- *      SLEEP      → 480+ min   (overnight / nap ≥ 8 h)
- *
- * @param events        Sorted (ascending timestamp) AppEvent[] for one day.
- * @param hourlyDebtPct 24-element normalised debt array (0–100) from CognitiveReport.
- * @returns BreakEvent[] ready for insertion into DesktopSyncPayload.break_events.
+export interface ObservedBreak { start: number; end: number }
+
+/** Only adjacent, positively measured idle spans are evidence of inactivity.
+ * A legacy idle marker, paused tracker, sleep, lock or missing sample cannot
+ * establish a break duration. Keep the existing five-minute minimum.
  */
-export function extractBreakEvents(
-  events: AppEvent[],
-  hourlyDebtPct: number[],
-): BreakEvent[] {
-  const breaks: BreakEvent[] = [];
-
-  for (let i = 0; i < events.length; i++) {
-    const e = events[i]!;
-    if (e.eventType !== 'idle') continue;
-
-    // Find the first switch event that comes AFTER this idle marker.
-    const nextSwitch = events.slice(i + 1).find(x => x.eventType === 'switch');
-
-    // If there is no subsequent switch event (user went offline for the evening),
-    // fall back to Date.now(). The batch always runs while the app is live so
-    // Date.now() correctly captures the break duration up to the point of
-    // measurement. Using e.timestamp would give durationMs=0, silently dropping
-    // the user's final (and often longest) break of the day.
-    const endTs      = nextSwitch?.timestamp ?? Date.now();
-    const durationMs = endTs - e.timestamp;
-
-    // Drop micro-pauses (< 5 min) — brief attention shifts, not real breaks.
-    if (durationMs < MIN_BREAK_MS) continue;
-
-    const startHour = new Date(e.timestamp).getHours();
-    const endHour   = new Date(endTs).getHours();
-
-    const debtBefore   = hourlyDebtPct[startHour] ?? 0;
-    const debtAfter    = hourlyDebtPct[endHour]   ?? 0;
-    const ptsRecovered = Math.max(0, debtBefore - debtAfter);
-    const durationMin  = Math.round(durationMs / 60_000);
-
-    const activityType: BreakEvent['activity_type'] =
-      durationMin >= SLEEP_BREAK_MIN ? 'SLEEP'
-      : durationMin >= STRUCTURED_BREAK_MIN ? 'STRUCTURED'
-      : 'IDLE';
-
-    breaks.push({
-      start_time:       new Date(e.timestamp).toISOString(),
-      end_time:         new Date(endTs).toISOString(),
-      activity_type:    activityType,
-      duration_minutes: durationMin,
-      debt_before:      debtBefore,
-      debt_after:       debtAfter,
-      pts_recovered:    Math.round(ptsRecovered * 10) / 10,
-      efficiency_pct:   debtBefore > 0
-        ? Math.min(100, Math.round((ptsRecovered / debtBefore) * 100))
-        : 0,
-    });
+export function getObservedBreaks(events: DesktopRawEvent[]): ObservedBreak[] {
+  const spans: ObservedBreak[] = [];
+  for (const event of events) {
+    if (event.eventType !== 'idle-span' || event.durationMs <= 0) continue;
+    const start = event.timestamp, end = start + event.durationMs;
+    const last = spans.at(-1);
+    if (last && last.end === start) last.end = end;
+    else spans.push({ start, end });
   }
+  return spans.filter(span => span.end - span.start >= MIN_BREAK_MS);
+}
 
-  return breaks;
+export function extractBreakEvents(events: DesktopRawEvent[], hourlyDebtPct: number[]): BreakEvent[] {
+  return getObservedBreaks(events).map(({ start, end }) => {
+    const debtBefore = hourlyDebtPct[new Date(start).getHours()] ?? 0;
+    const debtAfter = hourlyDebtPct[new Date(end - 1).getHours()] ?? 0;
+    const recovered = Math.max(0, debtBefore - debtAfter);
+    return {
+      start_time: new Date(start).toISOString(), end_time: new Date(end).toISOString(),
+      // OS inactivity does not prove a deliberate break or sleep.
+      activity_type: 'IDLE',
+      duration_minutes: (end - start) / 60_000,
+      debt_before: debtBefore, debt_after: debtAfter,
+      pts_recovered: Math.round(recovered * 10) / 10,
+      efficiency_pct: debtBefore > 0 ? Math.min(100, Math.round(recovered / debtBefore * 100)) : 0,
+    };
+  });
 }

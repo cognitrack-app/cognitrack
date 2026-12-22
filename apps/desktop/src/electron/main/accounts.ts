@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { SQLiteStore } from './sqliteStore';
 import { openDesktopSync } from './desktopSync';
-import { persistBatch } from './batchProcessor';
+import { persistDirtyBatches } from './batchProcessor';
 import type { DesktopSyncPayload } from '@cognitrack/shared';
 
 export type AuthRequest =
@@ -166,12 +166,8 @@ export function openAccountStorage(profile: string, lease: AccountLease, options
       },
     });
     // A previous crash or logout may leave raw events without a queued summary.
-    // Recompute only dates whose raw events are newer than their local snapshot.
-    const persistUnprocessed = () => {
-      for (const date of store.getUnprocessedEventDates()) {
-        persistBatch(store, sync.engine, lease.uid, lease.deviceId, null, null, date);
-      }
-    };
+    // Recompute only dates with raw insertions not covered by the snapshot.
+    const persistUnprocessed = () => persistDirtyBatches(store, sync.engine, lease.uid, lease.deviceId);
     try { persistUnprocessed(); } catch (error) { sync.close(); throw error; }
     let closed = false;
     return {

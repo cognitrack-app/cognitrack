@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
 import type { AppEvent, Category, DeviceType } from '@cognitrack/shared';
+import { getTodayDateString } from './utils';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -9,10 +10,12 @@ export interface RawEventInsert {
   timestamp: number;
   appId: string;
   category: Category;
-  eventType: 'switch' | 'idle' | 'break';
+  eventType: 'switch' | 'idle' | 'break' | 'active' | 'idle-span';
   durationMs: number;
   deviceType: DeviceType;
 }
+
+export type DesktopRawEvent = Omit<AppEvent, 'eventType'> & { eventType: RawEventInsert['eventType'] };
 
 interface RawEventRow {
   id: number;
@@ -31,6 +34,8 @@ export interface DailyMetricsRow {
   wmCapacityRemaining: number;
   residueAtEOD: number;
   totalSwitches: number;
+  totalTimeMs: number | null; // null for pre-capture snapshots
+  hourlySwitches: string | null; // JSON array, null for pre-capture snapshots
   totalFocusedTime: number;
   switchVelocityPeak: number;
   peakLoadHour: number;
@@ -100,6 +105,8 @@ export class SQLiteStore {
         wmCapacityRemaining REAL NOT NULL DEFAULT 100,
         residueAtEOD        REAL NOT NULL DEFAULT 0,
         totalSwitches       INTEGER NOT NULL DEFAULT 0,
+        totalTimeMs         INTEGER,
+        hourlySwitches      TEXT,
         totalFocusedTime    REAL NOT NULL DEFAULT 0,
         switchVelocityPeak  REAL NOT NULL DEFAULT 0,
         peakLoadHour        INTEGER NOT NULL DEFAULT 0,
@@ -126,15 +133,46 @@ export class SQLiteStore {
         PRIMARY KEY (user_id, date)
       );
     `);
+    // Dirty days track INSERT order, not event wall time. A cross-midnight
+    // observation or clock change can insert an event older than updatedAt.
+    // Seed existing profiles once using the previous watermark semantics.
+    this.db.transaction(() => {
+      const columns = this.db.pragma('table_info(daily_metrics)') as { name: string }[];
+      if (!columns.some(column => column.name === 'totalTimeMs')) this.db.exec('ALTER TABLE daily_metrics ADD COLUMN totalTimeMs INTEGER');
+      if (!columns.some(column => column.name === 'hourlySwitches')) this.db.exec('ALTER TABLE daily_metrics ADD COLUMN hourlySwitches TEXT');
+      const existing = this.db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='capture_dirty_days'`).get();
+      this.db.exec(`CREATE TABLE IF NOT EXISTS capture_dirty_days (day TEXT PRIMARY KEY NOT NULL)`);
+      if (!existing) {
+        this.db.exec(`INSERT OR IGNORE INTO capture_dirty_days(day)
+          SELECT strftime('%Y-%m-%d', e.timestamp / 1000, 'unixepoch', 'localtime')
+          FROM app_events e
+          LEFT JOIN daily_metrics m ON m.date = strftime('%Y-%m-%d', e.timestamp / 1000, 'unixepoch', 'localtime')
+          WHERE m.updatedAt IS NULL OR e.timestamp >= m.updatedAt`);
+      }
+      this.db.exec(`CREATE TRIGGER IF NOT EXISTS capture_mark_dirty AFTER INSERT ON app_events BEGIN
+        INSERT OR IGNORE INTO capture_dirty_days(day) VALUES(strftime('%Y-%m-%d', NEW.timestamp / 1000, 'unixepoch', 'localtime'));
+      END`);
+    })();
   }
 
   // ── Raw Events ─────────────────────────────────────────────────────────────────────
 
-  insertEvent(event: RawEventInsert): void {
-    this.db.prepare(`
+  insertEvent(event: RawEventInsert): void { this.insertEvents([event]); }
+
+  /** Keep an observation's spans and switch atomic. */
+  insertEvents(events: RawEventInsert[]): void {
+    if (events.length === 0) return;
+    const insert = this.db.prepare(`
       INSERT INTO app_events (timestamp, appId, category, eventType, durationMs, deviceType)
       VALUES (@timestamp, @appId, @category, @eventType, @durationMs, @deviceType)
-    `).run(event);
+    `);
+    this.db.transaction(() => { for (const event of events) insert.run(event); })();
+  }
+
+  getLatestCaptureEnd(): number {
+    const row = this.db.prepare(`SELECT MAX(timestamp + durationMs) AS latest FROM app_events
+      WHERE eventType IN ('active', 'idle-span')`).get() as { latest: number | null };
+    return row.latest ?? 0;
   }
 
   /**
@@ -146,7 +184,7 @@ export class SQLiteStore {
    * into the current day's batch — silently inflating morning load readings.
    * localMidnight() builds the Date from integer parts, forcing local time.
    */
-  getEventsForDate(date: string): AppEvent[] {
+  getEventsForDate(date: string): DesktopRawEvent[] {
     const start = localMidnight(date);
     const end   = new Date(start);
     end.setDate(end.getDate() + 1);
@@ -154,7 +192,7 @@ export class SQLiteStore {
     const rows = this.db.prepare(`
       SELECT * FROM app_events
       WHERE timestamp >= ? AND timestamp < ?
-      ORDER BY timestamp ASC
+      ORDER BY timestamp ASC, id ASC
     `).all(start.getTime(), end.getTime()) as RawEventRow[];
 
     return rows.map(r => ({
@@ -163,22 +201,20 @@ export class SQLiteStore {
       appId:      r.appId,
       category:   r.category   as Category,
       durationMs: r.durationMs,
-      eventType:  r.eventType  as AppEvent['eventType'],
+      eventType:  r.eventType  as DesktopRawEvent['eventType'],
       deviceType: r.deviceType as DeviceType,
     }));
   }
 
-  /** Dates with raw events not covered by the last computed snapshot. */
+  /** Any date with a raw insertion after the last successful local snapshot. */
   getUnprocessedEventDates(): string[] {
-    const rows = this.db.prepare(`
-      SELECT strftime('%Y-%m-%d', e.timestamp / 1000, 'unixepoch', 'localtime') AS day
-      FROM app_events e
-      LEFT JOIN daily_metrics m ON m.date = strftime('%Y-%m-%d', e.timestamp / 1000, 'unixepoch', 'localtime')
-      GROUP BY day, m.updatedAt
-      HAVING m.updatedAt IS NULL OR MAX(e.timestamp) >= m.updatedAt
-      ORDER BY day
-    `).all() as { day: string }[];
-    return rows.map(row => row.day);
+    const rows = this.db.prepare('SELECT day FROM capture_dirty_days ORDER BY day').all() as { day: string }[];
+    const hasEvents = this.db.prepare('SELECT 1 FROM app_events WHERE timestamp >= ? AND timestamp < ? LIMIT 1');
+    return rows.filter(({ day }) => {
+      const start = localMidnight(day), end = new Date(start);
+      end.setDate(end.getDate() + 1);
+      return Boolean(hasEvents.get(start.getTime(), end.getTime()));
+    }).map(({ day }) => day);
   }
 
   getSwitchCountToday(): number {
@@ -215,30 +251,35 @@ export class SQLiteStore {
   // ── Daily Metrics ───────────────────────────────────────────────────────────────────
 
   upsertDailyMetrics(metrics: Omit<DailyMetricsRow, 'synced' | 'updatedAt'>): void {
-    this.db.prepare(`
-      INSERT INTO daily_metrics (
-        date, cognitiveDebt, cognitiveLoadPct, wmCapacityRemaining,
-        residueAtEOD, totalSwitches, totalFocusedTime, switchVelocityPeak,
-        peakLoadHour, hourlyLoad, categoryBreakdown, synced, updatedAt
-      ) VALUES (
-        @date, @cognitiveDebt, @cognitiveLoadPct, @wmCapacityRemaining,
-        @residueAtEOD, @totalSwitches, @totalFocusedTime, @switchVelocityPeak,
-        @peakLoadHour, @hourlyLoad, @categoryBreakdown, 0, @updatedAt
-      )
-      ON CONFLICT(date) DO UPDATE SET
-        cognitiveDebt       = excluded.cognitiveDebt,
-        cognitiveLoadPct    = excluded.cognitiveLoadPct,
-        wmCapacityRemaining = excluded.wmCapacityRemaining,
-        residueAtEOD        = excluded.residueAtEOD,
-        totalSwitches       = excluded.totalSwitches,
-        totalFocusedTime    = excluded.totalFocusedTime,
-        switchVelocityPeak  = excluded.switchVelocityPeak,
-        peakLoadHour        = excluded.peakLoadHour,
-        hourlyLoad          = excluded.hourlyLoad,
-        categoryBreakdown   = excluded.categoryBreakdown,
-        synced              = 0,
-        updatedAt           = excluded.updatedAt
-    `).run({ ...metrics, updatedAt: Date.now() });
+    this.db.transaction(() => {
+      this.db.prepare(`
+        INSERT INTO daily_metrics (
+          date, cognitiveDebt, cognitiveLoadPct, wmCapacityRemaining,
+          residueAtEOD, totalSwitches, totalTimeMs, hourlySwitches, totalFocusedTime, switchVelocityPeak,
+          peakLoadHour, hourlyLoad, categoryBreakdown, synced, updatedAt
+        ) VALUES (
+          @date, @cognitiveDebt, @cognitiveLoadPct, @wmCapacityRemaining,
+          @residueAtEOD, @totalSwitches, @totalTimeMs, @hourlySwitches, @totalFocusedTime, @switchVelocityPeak,
+          @peakLoadHour, @hourlyLoad, @categoryBreakdown, 0, @updatedAt
+        )
+        ON CONFLICT(date) DO UPDATE SET
+          cognitiveDebt       = excluded.cognitiveDebt,
+          cognitiveLoadPct    = excluded.cognitiveLoadPct,
+          wmCapacityRemaining = excluded.wmCapacityRemaining,
+          residueAtEOD        = excluded.residueAtEOD,
+          totalSwitches       = excluded.totalSwitches,
+          totalTimeMs         = excluded.totalTimeMs,
+          hourlySwitches      = excluded.hourlySwitches,
+          totalFocusedTime    = excluded.totalFocusedTime,
+          switchVelocityPeak  = excluded.switchVelocityPeak,
+          peakLoadHour        = excluded.peakLoadHour,
+          hourlyLoad          = excluded.hourlyLoad,
+          categoryBreakdown   = excluded.categoryBreakdown,
+          synced              = 0,
+          updatedAt           = excluded.updatedAt
+      `).run({ ...metrics, updatedAt: Date.now() });
+      this.db.prepare('DELETE FROM capture_dirty_days WHERE day = ?').run(metrics.date);
+    })();
   }
 
   getDailyMetrics(date: string): DailyMetricsRow | null {
@@ -268,7 +309,7 @@ export class SQLiteStore {
   }
 
   getTodaysSessions(_userId: string): DailyMetricsRow[] {
-    const today = new Date().toISOString().split('T')[0]!;
+    const today = getTodayDateString();
     const row = this.getDailyMetrics(today);
     return row ? [row] : [];
   }
@@ -283,14 +324,16 @@ export class SQLiteStore {
   getMostUsedApps(_userId: string, date: string): { appId: string; appName: string; duration: number }[] {
     const start = localMidnight(date);
     const end   = new Date(start); end.setDate(end.getDate() + 1);
+    const sampled = this.db.prepare(`SELECT 1 FROM app_events WHERE timestamp >= ? AND timestamp < ?
+      AND eventType IN ('active', 'idle-span') LIMIT 1`).get(start.getTime(), end.getTime());
     const rows = this.db.prepare(`
       SELECT appId, SUM(durationMs) AS totalMs
       FROM app_events
-      WHERE timestamp >= ? AND timestamp < ? AND eventType = 'switch'
+      WHERE timestamp >= ? AND timestamp < ? AND eventType = ? AND durationMs > 0
       GROUP BY appId
       ORDER BY totalMs DESC
       LIMIT 10
-    `).all(start.getTime(), end.getTime()) as { appId: string; totalMs: number }[];
+    `).all(start.getTime(), end.getTime(), sampled ? 'active' : 'switch') as { appId: string; totalMs: number }[];
     return rows.map(r => ({
       appId:    r.appId,
       appName:  r.appId.split('.').slice(1).join('.') || r.appId,
