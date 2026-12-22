@@ -254,3 +254,49 @@ describe('retired-account flush', () => {
     await expect(flushing).resolves.toBeUndefined();
   });
 });
+
+describe('capture snapshot revisions', () => {
+  for (const failOld of [false, true]) {
+    it(`uploads a newer same-day revision after the older request ${failOld ? 'fails' : 'succeeds'}`, async () => {
+      const db = makeDb();
+      let complete!: () => void;
+      const blocked = new Promise<void>(resolve => { complete = resolve; });
+      const observed: number[] = [];
+      const engine = new SyncEngine({ db, writeSessionFn: async (_uid, _date, _device, session) => {
+        observed.push(session.totalTimeMs);
+        if (observed.length === 1) { await blocked; if (failOld) throw new Error('old upload failed'); }
+      } });
+      try {
+        engine.push('A', mockSession.date, mockSession.deviceId, { ...mockSession, totalTimeMs: 5000 });
+        const flushing = engine.flush();
+        expect(observed).toEqual([5000]);
+        engine.push('A', mockSession.date, mockSession.deviceId, { ...mockSession, totalTimeMs: 10000 });
+        complete(); await flushing;
+        expect(observed).toEqual([5000,10000]);
+        expect(qStats(db)).toMatchObject({ synced: 1, pending: 0, syncing: 0 });
+      } finally { engine.dispose(); db.close(); }
+    });
+  }
+
+  it('does not send a stale pending row captured before another date finished uploading', async () => {
+    const db = makeDb();
+    let complete!: () => void;
+    const blocked = new Promise<void>(resolve => { complete = resolve; });
+    const observed: Array<[string, number]> = [];
+    const nextDate = '2026-04-20';
+    const engine = new SyncEngine({ db, writeSessionFn: async (_uid, date, _device, session) => {
+      observed.push([date, session.totalTimeMs]);
+      if (observed.length === 1) await blocked;
+    } });
+    try {
+      engine.push('A', mockSession.date, mockSession.deviceId, { ...mockSession, totalTimeMs: 5000 });
+      engine.push('A', nextDate, mockSession.deviceId, { ...mockSession, date: nextDate, totalTimeMs: 6000 });
+      const flushing = engine.flush();
+      expect(observed).toEqual([[mockSession.date,5000]]);
+      engine.push('A', nextDate, mockSession.deviceId, { ...mockSession, date: nextDate, totalTimeMs: 12000 });
+      complete(); await flushing;
+      expect(observed).toEqual([[mockSession.date,5000],[nextDate,12000]]);
+      expect(qStats(db)).toMatchObject({ synced: 2, pending: 0, syncing: 0 });
+    } finally { engine.dispose(); db.close(); }
+  });
+});
