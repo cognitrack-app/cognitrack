@@ -33,6 +33,20 @@ function resetActiveWinCache(): void {
   activeWin = null;
 }
 
+interface TrackerDependencies {
+  monitor: Pick<typeof powerMonitor, 'getSystemIdleTime' | 'on' | 'off'>;
+  readActiveWindow: () => Promise<ActiveWinResult | undefined>;
+  setInterval: (fn: () => Promise<void>, ms: number) => ReturnType<typeof setInterval>;
+  clearInterval: typeof clearInterval;
+}
+
+const nativeDependencies: TrackerDependencies = {
+  monitor: powerMonitor,
+  readActiveWindow: async () => (await getActiveWin())(),
+  setInterval,
+  clearInterval,
+};
+
 /**
  * ActiveWindowTracker
  *
@@ -51,6 +65,8 @@ export class ActiveWindowTracker {
   private lastAppId: string | null = null;
   private lastSwitchTs = Date.now();
   private running = false;
+  private generation = 0;
+  private pollingGeneration: number | null = null;
   /**
    * DESK-01 FIX: True while we are in a continuous idle session.
    * Without this guard, poll() calls recordBreak() every 5 s while idle,
@@ -61,29 +77,36 @@ export class ActiveWindowTracker {
    */
   private isIdle = false;
 
-  constructor(private readonly store: SQLiteStore) {}
+  constructor(
+    private readonly store: SQLiteStore,
+    private readonly ownerIsCurrent: () => boolean,
+    private readonly deps = nativeDependencies,
+  ) {}
+
+  private valid(generation: number): boolean {
+    return this.running && generation === this.generation && this.ownerIsCurrent();
+  }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   start(): void {
-    if (this.running) return;
+    if (this.running || !this.ownerIsCurrent()) return;
     this.running = true;
+    const generation = ++this.generation;
+    this.lastAppId = null;
     this.lastSwitchTs = Date.now();
+    this.isIdle = false;
 
-    // Warm up the ESM import in the background so first poll is instant
-    getActiveWin().catch(err =>
-      console.error('[tracker] Failed to load active-win:', err)
-    );
-
-    this.intervalId = setInterval(() => {
-      this.poll().catch(err =>
-        console.error('[tracker] Poll error:', err)
-      );
+    this.intervalId = this.deps.setInterval(async () => {
+      if (!this.valid(generation) || this.pollingGeneration === generation) return;
+      this.pollingGeneration = generation;
+      try { await this.poll(generation); }
+      catch (error) { console.error('[tracker] Poll error:', error); }
+      finally { if (this.pollingGeneration === generation) this.pollingGeneration = null; }
     }, POLL_INTERVAL_MS);
 
-    // System-level idle signals — lock screen or sleep = confirmed break
-    powerMonitor.on('lock-screen', this.onSystemIdle);
-    powerMonitor.on('suspend', this.onSystemIdle);
+    this.deps.monitor.on('lock-screen', this.onSystemIdle);
+    this.deps.monitor.on('suspend', this.onSystemIdle);
 
     console.log('[tracker] Started (5s poll interval)');
   }
@@ -91,14 +114,15 @@ export class ActiveWindowTracker {
   stop(): void {
     if (!this.running) return;
     this.running = false;
+    this.generation++;
 
     if (this.intervalId) {
-      clearInterval(this.intervalId);
+      this.deps.clearInterval(this.intervalId);
       this.intervalId = null;
     }
 
-    powerMonitor.off('lock-screen', this.onSystemIdle);
-    powerMonitor.off('suspend', this.onSystemIdle);
+    this.deps.monitor.off('lock-screen', this.onSystemIdle);
+    this.deps.monitor.off('suspend', this.onSystemIdle);
 
     console.log('[tracker] Stopped');
   }
@@ -109,9 +133,10 @@ export class ActiveWindowTracker {
 
   // ── Core poll logic ───────────────────────────────────────────────────────
 
-  private async poll(): Promise<void> {
+  private async poll(generation: number): Promise<void> {
+    if (!this.valid(generation)) return;
     // Check OS-level idle time first — no point querying active window if idle
-    const idleSeconds = powerMonitor.getSystemIdleTime();
+    const idleSeconds = this.deps.monitor.getSystemIdleTime();
     if (idleSeconds >= IDLE_THRESHOLD_S) {
       this.recordBreak();
       return;
@@ -119,21 +144,21 @@ export class ActiveWindowTracker {
 
     let result: ActiveWinResult | undefined;
     try {
-      const fn = await getActiveWin();
-      result = await fn();
+      result = await this.deps.readActiveWindow();
     } catch (err) {
       // active-win can throw when Accessibility permissions are missing on macOS,
       // or when explorer.exe restarts on Windows.
       // On Windows, retry with exponential backoff to recover from explorer.exe restart.
+      if (!this.valid(generation)) return;
       if (process.platform === 'win32') {
-        await this.handleActiveWinError(err);
+        await this.handleActiveWinError(err, generation);
       } else {
         console.warn('[tracker] active-win error (skipping tick):', err);
       }
       return;
     }
 
-    if (!result) return;
+    if (!result || !this.valid(generation)) return;
 
     // ✅ PRIVACY: Only read owner.name (process/app name)
     // ❌ NEVER access result.title or result.url
@@ -169,7 +194,7 @@ export class ActiveWindowTracker {
    * Handles active-win errors on Windows with retry logic for explorer.exe restarts.
    * Uses exponential backoff: 1s, 2s, 4s... up to MAX_ACTIVE_WIN_RETRIES attempts.
    */
-  private async handleActiveWinError(err: unknown): Promise<void> {
+  private async handleActiveWinError(err: unknown, generation: number): Promise<void> {
     console.warn('[tracker] active-win error on Windows, attempting recovery:', err);
 
     // Reset the active-win cache to force re-initialization
@@ -180,10 +205,11 @@ export class ActiveWindowTracker {
       console.log(`[tracker] Retrying active-win (attempt ${attempt}/${MAX_ACTIVE_WIN_RETRIES}) after ${delay}ms`);
 
       await new Promise(resolve => setTimeout(resolve, delay));
+      if (!this.valid(generation)) return;
 
       try {
-        const fn = await getActiveWin();
-        const result = await fn();
+        const result = await this.deps.readActiveWindow();
+        if (!this.valid(generation)) return;
         if (result) {
           console.log('[tracker] active-win recovered successfully');
           return;
@@ -207,7 +233,7 @@ export class ActiveWindowTracker {
     // poll() calls this every 5 s while idleSeconds >= threshold; without
     // this guard a 10-minute break generates ~120 duplicate SQLite rows,
     // and detectBreakEvents() never finds a gap >= 5 min between them.
-    if (this.isIdle) return;
+    if (!this.running || !this.ownerIsCurrent() || this.isIdle) return;
     this.isIdle = true;
 
     const now = Date.now();

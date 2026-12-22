@@ -1,6 +1,6 @@
 import { calculateCognitiveDebt, calculateCategoryPercentages, SYNC_PAYLOAD_SCHEMA_VERSION, FIVE_MIN_MS } from '@cognitrack/shared';
 import type { AppEvent, DesktopSyncPayload, CategoryBreakdown, DesktopCategoryBreakdown } from '@cognitrack/shared';
-import type { BrowserWindow } from 'electron';
+import type { TrayStats } from '../preload/index';
 import type { SQLiteStore } from './sqliteStore';
 import type { SyncEngine } from '@cognitrack/sync-engine';
 import type { ActiveWindowTracker } from './activeWindowTracker';
@@ -14,32 +14,33 @@ import { extractBreakEvents } from './breakExtractor';
  * cognitive engine over them, persists the 11-scalar summary back to
  * daily_metrics, and pushes it into the SyncEngine offline queue.
  *
- * After upserting metrics, pushes a live stats update to the renderer
- * via the `tray:statsUpdate` IPC channel so the popover refreshes.
+ * Persists the outbox before updating the local daily snapshot, then
+ * optionally publishes live stats to the owning renderer session.
  *
  * This is the ONLY place calculateCognitiveDebt() is called on desktop.
  * Called:
- *   - Every hour via setInterval in index.ts
- *   - On app quit (before-quit event) to capture the final partial hour
+ *   - From the per-account adaptive scheduler in index.ts
+ *   - On account retirement or startup to recover unprocessed stored events
+ *   - On app quit to persist the final stored events
  */
-export async function processBatch(
+export function persistBatch(
   store: SQLiteStore,
   syncEngine: SyncEngine,
   userId: string,
   deviceId: string,
-  mainWindow?: BrowserWindow | null,
+  publishStats?: ((stats: TrayStats) => void) | null,
   // HIGH-7 FIX: tracker is required to read isRunning() for the live stats
   // push. Previously isTracking was hardcoded to `true`, which caused the
   // tray UI to revert to "tracking active" after every hourly batch even
   // when the user had paused tracking.
   tracker?: ActiveWindowTracker | null,
   date = getTodayDateString(),
-): Promise<void> {
+): boolean {
   const rawEvents: AppEvent[] = store.getEventsForDate(date);
 
   if (rawEvents.length === 0) {
     console.log(`[batch] No events for ${date}, skipping`);
-    return;
+    return false;
   }
 
   // ── Run the shared cognitive state machine ─────────────────────────────────────
@@ -94,35 +95,6 @@ export async function processBatch(
     if (rate > switchVelocityPeak) switchVelocityPeak = rate;
   }
 
-  // ── Persist computed metrics to SQLite daily_metrics table ────────────────
-  store.upsertDailyMetrics({
-    date,
-    cognitiveDebt:       report.cognitiveDebt,
-    cognitiveLoadPct:    report.cognitiveLoadPct,
-    wmCapacityRemaining: report.wmCapacityRemaining,
-    residueAtEOD:        report.residueAtEOD,
-    totalSwitches,
-    totalFocusedTime,
-    switchVelocityPeak,
-    peakLoadHour:        report.peakLoadHour,
-    hourlyLoad:          JSON.stringify(report.hourlyDebt),
-    categoryBreakdown:   JSON.stringify(categoryBreakdown),
-  });
-
-  // ── Push live stats update to the tray popover ────────────────────────────
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('tray:statsUpdate', {
-      // HIGH-7 FIX: was hardcoded `isTracking: true`. The tracker can be
-      // paused by the user at any time; hardcoding true caused the pause
-      // button to reappear after every hourly batch even when stopped.
-      isTracking:          tracker?.isRunning() ?? false,
-      cognitiveLoadPct:    report.cognitiveLoadPct,
-      totalSwitches,
-      wmCapacityRemaining: report.wmCapacityRemaining,
-      syncStatus:          syncEngine.getQueueStatus(),
-    });
-  }
-
   // ── Extract break events from idle markers in today's event stream ────────
   const break_events = extractBreakEvents(rawEvents, report.hourlyDebt);
 
@@ -165,10 +137,57 @@ export async function processBatch(
 
   // ── Push into offline sync queue (fires Firestore write when online) ──────
   syncEngine.push(userId, date, deviceId, payload);
-  await syncEngine.flush();
+
+  // Queue first: if enqueue fails, do not advance the local snapshot watermark.
+  // ── Persist computed metrics to SQLite daily_metrics table ────────────────
+  store.upsertDailyMetrics({
+    date,
+    cognitiveDebt:       report.cognitiveDebt,
+    cognitiveLoadPct:    report.cognitiveLoadPct,
+    wmCapacityRemaining: report.wmCapacityRemaining,
+    residueAtEOD:        report.residueAtEOD,
+    totalSwitches,
+    totalFocusedTime,
+    switchVelocityPeak,
+    peakLoadHour:        report.peakLoadHour,
+    hourlyLoad:          JSON.stringify(report.hourlyDebt),
+    categoryBreakdown:   JSON.stringify(categoryBreakdown),
+  });
+
+  // ── Push live stats update to the tray popover ────────────────────────────
+  if (publishStats) {
+    publishStats({
+      // HIGH-7 FIX: was hardcoded `isTracking: true`. The tracker can be
+      // paused by the user at any time; hardcoding true caused the pause
+      // button to reappear after every hourly batch even when stopped.
+      isTracking:          tracker?.isRunning() ?? false,
+      cognitiveLoadPct:    report.cognitiveLoadPct,
+      totalSwitches,
+      wmCapacityRemaining: report.wmCapacityRemaining,
+      syncStatus:          syncEngine.getQueueStatus(),
+    });
+  }
+
 
   console.log(
     `[batch] ${date}: load=${report.cognitiveLoadPct}% switches=${totalSwitches} ` +
     `wm=${report.wmCapacityRemaining}% pushed to sync queue`,
   );
+  return true;
+}
+
+/** Persist synchronously before attempting the network. Retirement can call
+ * persistBatch alone and leave its owned outbox for the next login. */
+export async function processBatch(
+  store: SQLiteStore,
+  syncEngine: SyncEngine,
+  userId: string,
+  deviceId: string,
+  publishStats?: ((stats: TrayStats) => void) | null,
+  tracker?: ActiveWindowTracker | null,
+  date = getTodayDateString(),
+): Promise<void> {
+  if (persistBatch(store, syncEngine, userId, deviceId, publishStats, tracker, date)) {
+    await syncEngine.flush();
+  }
 }

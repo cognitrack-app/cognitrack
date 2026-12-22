@@ -1,26 +1,8 @@
 import React, { useState } from 'react';
-import { signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
 import { auth } from './firebase';
 
-/**
- * SignInPopover — shown when the user is not authenticated.
- *
- * Two sign-in paths:
- *
- * 1. Google OAuth:
- *    Calls signInWithPopup() directly in the renderer. Electron v30+
- *    blocks window.open() by default, but index.ts registers a
- *    setWindowOpenHandler that allows Firebase/Google auth URLs
- *    (accounts.google.com, *.firebaseapp.com/__/auth, apis.google.com).
- *    Firebase SDK opens a 500x620 child BrowserWindow for the consent
- *    screen, completes the OAuth flow, and resolves with the User.
- *    onAuthStateChanged in App.tsx then fires and signals main via
- *    window.electronAPI.signIn(uid).
- *
- * 2. Email / Password:
- *    Standard Firebase signInWithEmailAndPassword in the renderer.
- *    onAuthStateChanged in App.tsx signals main via signIn(uid).
- */
+/** Email signs into main directly; Google popup returns a short-lived OAuth credential. */
 export function SignInPopover() {
   const [email,         setEmail]         = useState('');
   const [password,      setPassword]      = useState('');
@@ -34,15 +16,20 @@ export function SignInPopover() {
     setGoogleLoading(true);
     setError('');
     try {
-      // signInWithPopup works in Electron because setWindowOpenHandler in
-      // index.ts whitelists Google/Firebase auth URLs. Firebase opens a
-      // child BrowserWindow (500x620) for the consent screen, completes
-      // the OAuth exchange, and resolves with the signed-in User.
-      // App.tsx's onAuthStateChanged then fires and calls signIn(uid).
       const provider = new GoogleAuthProvider();
-      await signInWithPopup(auth, provider);
-      // No need to call window.electronAPI.signIn() here —
-      // onAuthStateChanged in App.tsx handles it.
+      const result = await signInWithPopup(auth, provider);
+      try {
+        const credential = GoogleAuthProvider.credentialFromResult(result);
+        if (!credential) throw new Error('Google did not return an OAuth credential');
+        const success = await window.electronAPI.signIn({
+          kind: 'google', idToken: credential.idToken ?? null, accessToken: credential.accessToken ?? null,
+        });
+        if (!success) setGoogleLoading(false);
+      } finally {
+        // Main has its own authenticated Firebase SDK session. The renderer
+        // must not persist a competing account or forward a bare UID.
+        await signOut(auth).catch(() => {});
+      }
     } catch (err: any) {
       // user_cancelled: user closed the popup without signing in — not an error
       if (err?.code !== 'auth/popup-closed-by-user' && err?.code !== 'auth/cancelled-popup-request') {
@@ -59,8 +46,8 @@ export function SignInPopover() {
     setLoading(true);
     setError('');
     try {
-      const cred = await signInWithEmailAndPassword(auth, email, password);
-      window.electronAPI.signIn(cred.user.uid);
+      const success = await window.electronAPI.signIn({ kind: 'email', email, password });
+      if (!success) setLoading(false);
     } catch (err: any) {
       setError(err.message);
       setLoading(false);
