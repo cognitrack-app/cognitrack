@@ -28,7 +28,7 @@ export function makeSwitch(
 }
 
 export function makeBreak(timestamp: number): AppEvent {
-  return makeEvent({ timestamp, category: 'entertainment', eventType: 'break' });
+  return makeEvent({ timestamp, category: 'entertainment', eventType: 'break', durationMs: 300000 });
 }
 
 export function makePickup(timestamp: number, category: Category): AppEvent {

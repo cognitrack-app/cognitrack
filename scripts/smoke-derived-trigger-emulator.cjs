@@ -9,12 +9,12 @@ const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
 if (!host?.startsWith('127.0.0.1:') || !authHost?.startsWith('127.0.0.1:')) throw new Error('Local emulators required');
 const bins = (value) => Array.from({ length: 24 }, (_, i) => i === 9 ? value : 0);
 const payload = (date, deviceId, platform, n, load) => ({
-  date, deviceId, platform, schemaVersion: 2, timezone: 'Europe/Copenhagen', lastUpdated: date + 'T09:00:00Z',
+  date, deviceId, platform, schemaVersion: 2, cognitiveModelVersion: '4c.1', timezone: 'Europe/Copenhagen', lastUpdated: date + 'T09:00:00Z',
   hourlySwitches: bins(n), hourlyLoad: bins(load), totalSwitches: n, totalTimeMs: 3600000,
   cognitiveLoadPct: load, cognitiveDebt: 20, wmCapacityRemaining: 80, residueAtEOD: 0.1,
   switchVelocityPeak: n / 5, peakLoadHour: 9, break_events: [],
   categoryBreakdown: { productive: 40, tools: 10, entertainment: 20, social: 20, passiveWaste: 10 },
-  ...(platform === 'android' ? { totalScreenTime: 1, totalPickups: 1 } : { totalFocusedTime: 1 }),
+  ...(platform === 'android' ? { totalScreenTime: 1, totalPickups: 1 } : { totalFocusedTime: 1, tabSwitches: 2, hourlyTabSwitches: bins(2) }),
 });
 (async () => {
   const app = initializeApp({ projectId: 'demo-cognitrack', apiKey: 'synthetic-only' });
@@ -30,7 +30,7 @@ const payload = (date, deviceId, platform, n, load) => ({
     let last;
     do {
       last = (await getDocFromServer(ref)).data();
-      if (last?.context_switches_count_today === count && last?.formula_version === '4b.1' && extra(last)) return last;
+      if (last?.context_switches_count_today === count && last?.formula_version === '4b.1' && last?.metric_model_revision === '4c.1' && extra(last)) return last;
       await sleep(350);
     } while (Date.now() < deadline);
     throw new Error('Trigger did not converge: ' + JSON.stringify(last));
@@ -46,6 +46,8 @@ const payload = (date, deviceId, platform, n, load) => ({
     await (firstPhone ? phoneWrite() : desktopWrite());
     const first = await waitFor(date, firstPhone ? 3 : 10);
     assert.equal(first.cognitive_debt_score_pct, firstPhone ? 40 : 80);
+    assert.equal(first.cognitive_debt_points_absolute, 20);
+    assert.equal(first.focus_blocks_duration_minutes_today, firstPhone ? 30 : 60);
     await (firstPhone ? desktopWrite() : phoneWrite());
     const both = await waitFor(date, 13);
     assert.equal(both.cognitive_debt_score_pct, 58);
@@ -57,7 +59,14 @@ const payload = (date, deviceId, platform, n, load) => ({
     assert.equal(parseDerivedTrayMetrics(both, date).loadPct, 58);
     assert.deepEqual(both.context_switches_velocity_hourly, bins(13));
     assert.deepEqual(both.combined_hourly_load, bins(58));
-    assert.equal(both.focus_blocks_duration_minutes_today, 84);
+    // Phone productive + tools: 60 * (0.40 + 0.10) = 30 device-min;
+    // desktop's already focused hour contributes 60 device-min.
+    assert.equal(both.focus_blocks_duration_minutes_today, 90);
+    assert.deepEqual(both.source_coverage.agent_model_versions, ['4c.1']);
+    assert.equal(both.source_coverage.observed_desktop_tab_switches, 2);
+    assert.equal(both.source_coverage.desktop_tab_counts_complete, true);
+    assert.equal(both.context_switches_volatility_level, 'NORMAL');
+    assert.equal(both.recovery_coefficient_by_period.noon, null);
     assert.equal(both.recovery_duration_minutes_today, 0);
     const root = (await getDocFromServer(ref)).data();
     assert.equal(root.combinedSwitchesTotal, 13);
@@ -65,7 +74,7 @@ const payload = (date, deviceId, platform, n, load) => ({
     await setDoc(ref, { phoneMetrics: updatedPhone, phoneMetricsByDevice: { 'phone-A': updatedPhone } }, { merge: true });
     const updated = await waitFor(date, 15);
     assert.deepEqual(updated.context_switches_velocity_hourly, bins(15));
-    assert.equal(updated.focus_blocks_duration_minutes_today, 84);
+    assert.equal(updated.focus_blocks_duration_minutes_today, 90);
     console.log('PASS actual trigger: ' + (firstPhone ? 'phone' : 'desktop') + '-first, then both');
   }
   const oldRef = doc(db, 'users', uid, 'sessions', oldDate);

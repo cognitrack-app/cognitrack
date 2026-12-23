@@ -7,7 +7,7 @@
  * Called from mergeAgentData (real-time) and weeklyRollup (batch).
  * No Firestore imports here — this is pure computation.
  *
- * Version 4b.1: starts with validated source snapshots, never cached aggregates.
+ * Model revision 4c.1 (wire schema 4b.1): validated source snapshots, never cached aggregates.
  */
 
 import type {
@@ -18,8 +18,7 @@ import type {
   DebtArcAnnotation,
 } from '@cognitrack/shared';
 
-import { resolveSessionBreakEvents } from '@cognitrack/shared';
-import { previousDate, recordedBreakMinutes, summarizeDay } from './daySources';
+import { agentModelVersion, previousDate, recordedBreakEvents, recordedBreakMinutes, sourceSignature, summarizeDay } from './daySources';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -49,10 +48,8 @@ export function computeDerivedDayMetrics(
   const history = allHistory.slice(0, 7);
   const observed = history.filter((s): s is NonNullable<typeof s> => !!s && s.sources.length > 0);
   // A changed installation set or timezone is not like-for-like history.
-  const signature = (s: typeof summary) => JSON.stringify(s.sources.map(d =>
-    [d.platform, d.deviceId, d.timezone]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
   const sameSources = (s: typeof summary | null | undefined): s is typeof summary =>
-    !!s && sources.length > 0 && signature(s) === signature(summary);
+    !!s && sources.length > 0 && sourceSignature(s) === sourceSignature(summary);
   const comparable = observed.filter(sameSources);
   const samePhone = (s: typeof summary | null | undefined) => !!p && !!s?.p &&
     p.deviceId === s.p.deviceId && p.platform === s.p.platform && p.timezone === s.p.timezone;
@@ -63,7 +60,7 @@ export function computeDerivedDayMetrics(
   ];
   const combinedSwitchesTotal = summary.phoneSwitches + summary.desktopSwitches;
   const combinedSwitchVelocityPeak = summary.peakVelocity;
-  const combinedVelocityPeakPerHour = combinedSwitchVelocityPeak * 60;
+  const hourlyPeak = combinedVelocityHourly.length === 24 ? Math.max(...combinedVelocityHourly) : null;
   const critThreshold = Number.isFinite(config.switch_critical_threshold) && config.switch_critical_threshold > 0
     ? config.switch_critical_threshold : 80;
   const baseline = Number.isFinite(config.switch_baseline) && config.switch_baseline >= 0
@@ -71,16 +68,7 @@ export function computeDerivedDayMetrics(
   const debtScore = summary.combinedLoad;
   const debtPoints = summary.debtPoints;
 
-  // ── Carryover from overnight (written by dailyReset Cloud Function) ──────
-  // If the user didn't fully recover yesterday, carry that deficit into
-  // today's opening debt so projections accumulate correctly.
-  const carryoverDebt = Number.isFinite(today.carryover_debt_pts) ? Math.max(0, today.carryover_debt_pts!) : 0;
-  const carryoverResidue = Number.isFinite(today.carryover_residue) ? clamp(today.carryover_residue!, 0, 100) : 0;
-
-  // Add carryover to the debt point total (not the %-score — that would
-  // double-count, since the session's cognitiveLoadPct already reflects
-  // today's events only)
-  const debtPointsWithCarryover = debtPoints + carryoverDebt;
+  // Historical estimated sleep carryover is not evidence of observed debt.
 
   const debtCritical = Number.isFinite(config.cognitive_debt_critical_threshold)
     ? clamp(config.cognitive_debt_critical_threshold, 1, 100) : 70;
@@ -108,11 +96,11 @@ export function computeDerivedDayMetrics(
   }));
   const breachCount = breaches.filter(b => b.is_breach).length;
 
-  // CRITICAL-2 FIX: compare in switches/hr — combinedVelocityPeakPerHour is
-  // already converted above. critThreshold and baseline are switches/hr per UserConfig.
+  // Compare actual hourly counts to hourly thresholds, never extrapolate a burst.
   const volatility =
-    combinedVelocityPeakPerHour > critThreshold ? 'HIGH_VOLATILITY'
-    : combinedVelocityPeakPerHour > baseline * 1.5 ? 'ELEVATED'
+    hourlyPeak === null ? 'UNAVAILABLE'
+    : hourlyPeak > critThreshold ? 'HIGH_VOLATILITY'
+    : hourlyPeak > baseline * 1.5 ? 'ELEVATED'
     : 'NORMAL';
 
   // ── Screen Time ────────────────────────────────────────────────────────────
@@ -132,14 +120,10 @@ export function computeDerivedDayMetrics(
   const combinedResidue = summary.residue;
   const residuePct = Math.round(combinedResidue * 100);
 
-  // Adjust residue: carryoverResidue is the overnight remnant in %.
-  // Blend it into combinedResidue so the residueLevel enum reflects it.
-  const blendedResiduePct = Math.min(100, residuePct + carryoverResidue);
-
   const residueLevel =
-    blendedResiduePct >= 70 ? 'SEVERE'
-    : blendedResiduePct >= 45 ? 'HIGH'
-    : blendedResiduePct >= 20 ? 'MODERATE'
+    residuePct >= 70 ? 'SEVERE'
+    : residuePct >= 45 ? 'HIGH'
+    : residuePct >= 20 ? 'MODERATE'
     : 'LOW';
 
   const residueTrend7d = comparable.map(s => Math.round(s.residue * 100));
@@ -156,8 +140,8 @@ export function computeDerivedDayMetrics(
     : 'NORMAL';
 
   // Unitless modeled index, not a measured frequency or neural signal.
-  const neuralNoise = Math.round(
-    clamp(combinedVelocityPeakPerHour / (critThreshold * 1.5), 0, 1) * 20 * 10
+  const neuralNoise = hourlyPeak === null ? null : Math.round(
+    clamp(hourlyPeak / (critThreshold * 1.5), 0, 1) * 200
   ) / 10;
 
   // ── Focus Blocks ───────────────────────────────────────────────────────────
@@ -175,23 +159,28 @@ export function computeDerivedDayMetrics(
     : peakHour < avgPeakHour - 1 ? 'Earlier than avg' : 'On average';
 
   // ── Recovery ───────────────────────────────────────────────────────────────
-  const allBreaks = resolveSessionBreakEvents(today);
+  const allBreaks = recordedBreakEvents(today);
   const verifiedBreakMinutes = recordedBreakMinutes(allBreaks);
   const recoveryMinutes = verifiedBreakMinutes;
   const recoveryHours = recoveryMinutes / 60;
 
-  // Recovery coefficient by period: 1 - avg_load = recovery quality
+  // Inverse load index for positive-load hours only. Zero bins do not
+  // establish observation or physiological recovery.
+  const periodIndex = (start: number, end: number): number | null => {
+    const bins = combinedHourlyLoad.slice(start, end).filter(v => v > 0);
+    return bins.length ? Math.round((1 - avgArr(bins) / 100) * 100) : null;
+  };
   const coeff = {
-    morning:   hourlyZone ? Math.round((1 - avgArr(combinedHourlyLoad.slice(6, 12)) / 100) * 100) : 0,
-    noon:      hourlyZone ? Math.round((1 - avgArr(combinedHourlyLoad.slice(12, 14)) / 100) * 100) : 0,
-    afternoon: hourlyZone ? Math.round((1 - avgArr(combinedHourlyLoad.slice(14, 18)) / 100) * 100) : 0,
-    evening:   hourlyZone ? Math.round((1 - avgArr(combinedHourlyLoad.slice(18, 22)) / 100) * 100) : 0,
+    morning: periodIndex(6, 12),
+    noon: periodIndex(12, 14),
+    afternoon: periodIndex(14, 18),
+    evening: periodIndex(18, 22),
   };
 
   // Recovery WoW label — compares against last 7 sessions' verified break minutes
   const last7RecoveryMin = history.flatMap(s => {
     if (!s) return [];
-    const events = resolveSessionBreakEvents(s.session);
+    const events = recordedBreakEvents(s.session);
     return s.sources.length || events.length ? [recordedBreakMinutes(events)] : [];
   });
   const avgLastWeekRecovery = avgArr(last7RecoveryMin);
@@ -246,9 +235,7 @@ export function computeDerivedDayMetrics(
   }
 
   const yesterday = history[0];
-  const previousCarryover = yesterday?.session.carryover_debt_pts;
-  const netPtsDelta = sameSources(yesterday)
-    ? debtPointsWithCarryover - yesterday.debtPoints - (Number.isFinite(previousCarryover) ? Math.max(0, previousCarryover!) : 0) : 0;
+  const netPtsDelta = sameSources(yesterday) ? debtPoints - yesterday.debtPoints : 0;
 
   // Firestore rejects nested arrays. Date-labelled rows are maps, with null
   // for missing/unalignable hours rather than inventing seven zero-use days.
@@ -266,9 +253,9 @@ export function computeDerivedDayMetrics(
   const radarCircadian = peakHour === null ? 0 : clamp(1 - Math.abs(peakHour - 14) / 12, 0, 1);
 
   // ── Readiness (Tomorrow) ───────────────────────────────────────────────────
-  const unclearedDebt = Math.max(0, debtPointsWithCarryover - Math.round(recoveryHours * 4));
+  const unclearedDebt = Math.max(0, debtPoints - Math.round(recoveryHours * 4));
   const projectedBaseline = clamp(
-    Math.round(unclearedDebt / 2 + blendedResiduePct * 0.3),
+    Math.round(unclearedDebt / 2 + residuePct * 0.3),
     0, 100
   );
   const circadianAlignment =
@@ -276,7 +263,7 @@ export function computeDerivedDayMetrics(
     : radarCircadian > 0.4 ? 'MODERATE'
     : 'POOR';
 
-  const recText = 'Model estimate based on available device activity and recorded breaks; sleep is not measured.';
+  const recText = 'Heuristic based on device activity and recorded breaks; sleep and physiological recovery are not measured.';
 
   // ── Daily Load Index (24h, for Day toggle view) ──────────────────────────
   // combinedHourlyLoad is already the per-hour 0–100 load for today.
@@ -311,11 +298,13 @@ export function computeDerivedDayMetrics(
 
   return {
     date: today.date,
-    formula_version: '4b.1',
+    formula_version: '4b.1', // existing read-model schema
+    metric_model_revision: '4c.1',
     history_daily: historyDaily,
     source_received_at: lastSyncedAt || null,
     source_coverage: {
       phone_device_id: p?.deviceId ?? null,
+      agent_model_versions: [...new Set(sources.map(agentModelVersion))].sort(),
       desktop_device_ids: desktops.map(d => d.deviceId),
       skipped_desktop_ids: summary.invalidDesktopIds,
       hourly_timezone: hourlyZone,
@@ -323,6 +312,8 @@ export function computeDerivedDayMetrics(
       phone_active_hours: summary.phoneActiveHours,
       phone_switches: p ? summary.phoneSwitches : null,
       desktop_switches: desktops.length ? summary.desktopSwitches : null,
+      observed_desktop_tab_switches: summary.observedDesktopTabSwitches,
+      desktop_tab_counts_complete: summary.desktopTabCountsComplete,
       desktop_active_device_hours: summary.desktopActiveHours,
       observed_device_hours: summary.observedDeviceHours,
       focus_device_minutes: totalFocusMin,
@@ -340,7 +331,7 @@ export function computeDerivedDayMetrics(
     },
 
     cognitive_debt_score_pct: debtScore,
-    cognitive_debt_points_absolute: debtPointsWithCarryover,
+    cognitive_debt_points_absolute: debtPoints,
     cognitive_debt_severity: debtSeverity,
     cognitive_debt_history_6h: history6h,
     cognitive_debt_wow_change_pct: wowDebt,
@@ -364,7 +355,7 @@ export function computeDerivedDayMetrics(
     device_pickups_vs_avg_label: pickupsVsAvg,
 
     attention_residue_level: residueLevel,
-    attention_residue_score_pct: blendedResiduePct,
+    attention_residue_score_pct: residuePct,
     attention_residue_trend_7d: residueTrend7d,
     attention_residue_baseline_delta: residueDelta,
 

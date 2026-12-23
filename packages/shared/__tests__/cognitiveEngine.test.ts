@@ -12,7 +12,7 @@ import {
   FOCUS_DEPTH_MAX,
   FOCUS_DEPTH_GAIN,
 } from '../src/constants';
-import { makeSwitch, makeBreak, makeIdle } from './helpers';
+import { makeSwitch, makeBreak, makeIdle, makePickup, makeEvent } from './helpers';
 
 // ─── calculateCognitiveDebt ───────────────────────────────────────────────
 
@@ -206,8 +206,8 @@ describe('updateWorkingMemory', () => {
   });
 
   test('switch cost depletes WM proportionally (WM_SWITCH_COST = 0.15)', () => {
-    // 100 - 9.0 * 0.15 = 100 - 1.35 = 98.65 → rounds to 99
-    expect(updateWorkingMemory(100, 9.0, false, false)).toBe(99);
+    // 100 - 9.0 * 0.15 = 100 - 1.35 = 98.65; rounding is deferred to report
+    expect(updateWorkingMemory(100, 9.0, false, false)).toBeCloseTo(98.65, 8);
   });
 
   test('zero switch cost does not change WM', () => {
@@ -259,5 +259,46 @@ describe('updateFocusDepth', () => {
   test('depth increments by exactly FOCUS_DEPTH_GAIN (2) per qualifying window', () => {
     const result = updateFocusDepth(6, FOCUS_BUILD_THRESHOLD_MS, 'productive');
     expect(result).toBe(6 + FOCUS_DEPTH_GAIN);
+  });
+});
+
+describe('metric integrity — elapsed time and fractional state', () => {
+  test('one tau between cheap switches decays residue exactly once', () => {
+    const report = calculateCognitiveDebt([
+      makeSwitch(0, 'productive'), makeSwitch(460200, 'productive'),
+    ]);
+    // 1/9 * exp(-1) + 1/9 = 0.151986...; not exp(-2).
+    expect(report.residueAtEOD).toBe(0.152);
+  });
+  test('pickup decays prior residue using elapsed time', () => {
+    const report = calculateCognitiveDebt([
+      makeSwitch(0, 'productive', 'phone'), makePickup(460200, 'productive'),
+    ]);
+    // 1/9 * exp(-1) + 3.5/9 = 0.429764...
+    expect(report.residueAtEOD).toBe(0.43);
+  });
+  test('twenty cheap spaced switches accumulate three WM points', () => {
+    const report = calculateCognitiveDebt(Array.from({ length: 20 }, (_, i) =>
+      makeSwitch(i * 600000, 'productive')));
+    expect(report.wmCapacityRemaining).toBe(97);
+  });
+  test('unverified idle and short break do not restore working memory', () => {
+    const switches = Array.from({ length: 10 }, (_, i) =>
+      makeSwitch(i * 1000, i % 2 ? 'productive' : 'passiveWaste'));
+    const expected = calculateCognitiveDebt(switches).wmCapacityRemaining;
+    expect(calculateCognitiveDebt([...switches, makeIdle(20000), makeEvent({
+      timestamp: 30000, eventType: 'break', durationMs: 1000,
+    })]).wmCapacityRemaining).toBe(expected);
+  });
+  test('confirmed break decays residue through its observed end', () => {
+    const report = calculateCognitiveDebt([makeSwitch(0, 'productive'),
+      makeEvent({ timestamp: 1000, eventType: 'break', durationMs: 460200 })]);
+    expect(report.residueAtEOD).toBe(0.041);
+  });
+  test('measured active span advances residue to observed end without a focus reward', () => {
+    const report = calculateCognitiveDebt([makeSwitch(0, 'productive'),
+      makeEvent({ timestamp: 1000, eventType: 'active', durationMs: 460200 })]);
+    expect(report.residueAtEOD).toBe(0.041);
+    expect(report.cognitiveDebt).toBe(1.1);
   });
 });

@@ -4,7 +4,7 @@
  * combine matching, valid IANA zones; do not pretend to align different zones
  * or reconstruct DST/overlap information from the 24-bin legacy format.
  */
-import { calculateCombinedLoad, calculateWeightedOverlap, withResolvedPhoneMetrics } from '@cognitrack/shared';
+import { calculateCombinedLoad, calculateWeightedDeviceValue, calculateWeightedOverlap, MIN_BREAK_MS, resolveSessionBreakEvents, withResolvedPhoneMetrics } from '@cognitrack/shared';
 import type { SessionDocument, StoredDesktopSyncPayload, AgentPayload, BreakEvent, UserConfig } from '@cognitrack/shared';
 
 const zeros = () => Array<number>(24).fill(0);
@@ -34,6 +34,13 @@ function validHourlyCounts(p: AgentPayload): boolean {
   return count(p.totalSwitches) && Array.isArray(p.hourlySwitches) &&
     p.hourlySwitches.length === 24 && p.hourlySwitches.every(count) &&
     p.hourlySwitches.reduce((sum, n) => sum + n, 0) === p.totalSwitches;
+}
+
+function validTabCounts(d: StoredDesktopSyncPayload): boolean {
+  return validHourlyCounts(d) && count(d.tabSwitches) && d.tabSwitches <= d.totalSwitches &&
+    Array.isArray(d.hourlyTabSwitches) && d.hourlyTabSwitches.length === 24 &&
+    d.hourlyTabSwitches.every((n, i) => count(n) && n <= d.hourlySwitches[i]!) &&
+    d.hourlyTabSwitches.reduce((sum, n) => sum + n, 0) === d.tabSwitches;
 }
 
 export function summarizeDay(raw: SessionDocument) {
@@ -67,8 +74,16 @@ export function summarizeDay(raw: SessionDocument) {
     : [];
   const phoneSwitches = p?.totalSwitches ?? 0;
   const desktopSwitches = desktops.reduce((sum, d) => sum + d.totalSwitches, 0);
+  const desktopsWithTabs = desktops.filter(validTabCounts);
   const peakVelocity = Math.max(0, ...sources.map(s => s.switchVelocityPeak));
-  const phoneFocusMin = p ? p.totalScreenTime * 60 * p.categoryBreakdown.productive / 100 : 0;
+  // Both writers define focused time as productive + tools. Phone categories
+  // are rounded percentages, so this is a device-minute estimate.
+  const phoneFocusMin = p ? p.totalScreenTime * 60 *
+    Math.min(100, p.categoryBreakdown.productive + p.categoryBreakdown.tools) / 100 : 0;
+  const desktopDebt = desktops.reduce((sum, d) => sum + d.cognitiveDebt * weight(d), 0);
+  const debtPoints = p && desktops.length
+    ? calculateWeightedDeviceValue(p.cognitiveDebt, desktopDebt)
+    : p?.cognitiveDebt ?? desktopDebt;
   const desktopTimeKnown = desktops.length > 0 && desktops.every(d => finite(d.totalTimeMs) && d.totalTimeMs <= 25 * 3600000);
   const desktopActiveHours = desktopTimeKnown
     ? desktops.reduce((sum, d) => sum + d.totalTimeMs / 3600000, 0) : null;
@@ -79,22 +94,36 @@ export function summarizeDay(raw: SessionDocument) {
     combinedLoad, hourlyLoad, hourlySwitches, phoneHourly, desktopHourly,
     highLoadOverlapHours: overlap?.phoneHighLoadOverlapHours ?? 0,
     phoneSwitches, desktopSwitches, peakVelocity,
+    observedDesktopTabSwitches: desktopsWithTabs.length
+      ? desktopsWithTabs.reduce((sum, d) => sum + d.tabSwitches!, 0) : null,
+    desktopTabCountsComplete: desktops.length > 0 && desktopsWithTabs.length === desktops.length,
     focusMinutes: Math.round(phoneFocusMin + totalFocusedHours * 60),
     phoneActiveHours, desktopActiveHours,
     observedDeviceHours: phoneTimeKnown || desktopTimeKnown
       ? (phoneActiveHours ?? 0) + (desktopActiveHours ?? 0) : null,
     residue: Math.max(0, ...sources.map(s => Math.min(1, s.residueAtEOD))),
     wmCapacity: Math.min(100, ...sources.map(s => s.wmCapacityRemaining)),
-    // Preserve the established model's desktop debt weighting.
-    debtPoints: Math.round((p?.cognitiveDebt ?? 0) + desktops.reduce((sum, d) => sum + d.cognitiveDebt, 0) * 0.45),
+    debtPoints: Math.round(debtPoints),
   };
+}
+
+function qualifiesAsRecordedBreak(b: BreakEvent): boolean {
+  const duration = Date.parse(b.end_time) - Date.parse(b.start_time);
+  return b.activity_type !== 'SLEEP' && Number.isFinite(duration) && duration > 0 &&
+    (b.activity_type !== 'IDLE' || duration >= MIN_BREAK_MS);
+}
+
+/** Same qualifying evidence for daily and weekly projections. Historical raw
+ * records are retained; short idle markers and inferred sleep are excluded. */
+export function recordedBreakEvents(session: SessionDocument): BreakEvent[] {
+  return resolveSessionBreakEvents(session).filter(qualifiesAsRecordedBreak);
 }
 
 /** Union of recorded qualifying break intervals, not a physiological recovery
  * measurement. No fallback from unobserved wall-clock time; inferred sleep
  * in historic payloads does not count as a verified break. */
 export function recordedBreakMinutes(breaks: BreakEvent[]): number {
-  const intervals = breaks.filter(b => b.efficiency_pct >= 40 && b.activity_type !== 'SLEEP')
+  const intervals = breaks.filter(qualifiesAsRecordedBreak)
     .map(b => [Date.parse(b.start_time), Date.parse(b.end_time)] as const)
     .filter(([s, e]) => Number.isFinite(s) && Number.isFinite(e) && e > s)
     .sort((a, b) => a[0] - b[0]);
@@ -112,23 +141,41 @@ export function previousDate(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Legacy calibration estimates switches per high-load hour, not per
- * measured active hour. Keep the model but never invent eight active hours
- * or include malformed/missing hour data. A coverage-aware baseline is
- * a subsequent model change. */
+/** Stable model identity: both installation and calculation revision must match. */
+export function agentModelVersion(source: AgentPayload): string {
+  const version = source.cognitiveModelVersion;
+  return typeof version === 'string' && version.trim() && version.length <= 32
+    ? version : 'legacy-unknown';
+}
+
+export function sourceSignature(s: ReturnType<typeof summarizeDay>): string {
+  return JSON.stringify(s.sources.map(d =>
+    [d.platform, d.deviceId, d.timezone, agentModelVersion(d)])
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+}
+
+/** Baseline of actual counts per switching-active wall-clock hour, not a
+ * rate extrapolated from five minutes or a physiological threshold. Only
+ * comparable recent device/model histories are eligible. */
 export function calibratedThresholds(days: ReturnType<typeof summarizeDay>[]): Partial<UserConfig> | null {
-  const eligible = days.filter(s => s.hourlySwitches.length === 24 && s.hourlyLoad.some(v => v > 10));
+  const observed = days.filter(s => s.sources.length > 0)
+    .sort((a, b) => b.session.date.localeCompare(a.session.date));
+  if (!observed.length) return null;
+  const signature = sourceSignature(observed[0]!);
+  const eligible = observed.filter(s => sourceSignature(s) === signature &&
+    s.hourlySwitches.length === 24 && s.hourlySwitches.some(n => n > 0));
   if (eligible.length < 7) return null;
-  const rates = eligible.map(s =>
-    (s.phoneSwitches + s.desktopSwitches) / s.hourlyLoad.filter(v => v > 10).length)
-    .sort((a, b) => a - b);
+  const rates = eligible.map(s => {
+    const buckets = s.hourlySwitches.filter(n => n > 0);
+    return buckets.reduce((sum, n) => sum + n, 0) / buckets.length;
+  }).sort((a, b) => a - b);
   const trim = Math.floor(rates.length * 0.15);
   const trimmed = rates.slice(trim, rates.length - trim);
   const baseline = Math.round(trimmed.reduce((sum, n) => sum + n, 0) / trimmed.length);
   const loads = eligible.map(s => s.combinedLoad).sort((a, b) => a - b);
   return {
     switch_baseline: Math.max(20, baseline),
-    switch_critical_threshold: Math.min(120, Math.max(40, baseline * 2)),
+    switch_critical_threshold: Math.max(baseline, Math.min(120, Math.max(40, baseline * 2))),
     cognitive_debt_critical_threshold: Math.max(50, Math.min(90, Math.round(loads[Math.floor(loads.length * 0.75)]!))),
   };
 }

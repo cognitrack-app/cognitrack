@@ -29,6 +29,7 @@ test('focused tab changes count once, separate from app switches and without ext
   await f.observe('focus',1);f.advance(1000);await f.observe('activate',2);await f.observe('activate',2);
   f.advance(1000);await f.observe('activate',3);await f.sample('Code',3000);
   const p=await f.batch();assert.equal(p.totalTimeMs,5000);assert.equal(p.totalSwitches,3);assert.equal(p.tabSwitches,2);
+  assert.equal(p.cognitiveModelVersion,'4c.1');
   assert.equal(p.hourlySwitches[9],3);assert.equal(p.hourlyTabSwitches[9],2);assert.equal(p.switchVelocityPeak,0.6);
   const {calculateCognitiveDebt,normalizeAppId,resolveCategory}=require('@cognitrack/shared');
   const expectedEvents=[[1000,'Google Chrome'],[2000,'Google Chrome'],[5000,'Code']].map(([offset,name])=>{
@@ -95,4 +96,19 @@ test('native idle-state read failure breaks tab continuity and does not fabricat
   await f.observe('activate',2);
   f.monitor.getSystemIdleState=()=> 'active';await f.observe('activate',3);
   assert.equal(switches(f).length,0);
+});
+
+
+test('desktop batch advances residue through measured foreground polling without creating switches', async t => {
+  const f = fixture(t);
+  await f.sample('Code', 0);
+  await f.sample('Google Chrome');
+  for (let i = 0; i < 92; i++) await f.sample('Google Chrome');
+  await f.sample('Google Chrome', 200);
+  const p = await f.batch();
+  assert.equal(p.totalSwitches, 1);
+  assert.equal(p.cognitiveDebt, 1.1);
+  assert.equal(p.residueAtEOD, 0.041); // 1/9 * exp(-460200 / 460200)
+  assert.equal(p.wmCapacityRemaining, 100);
+  assert.equal(p.cognitiveModelVersion, '4c.1');
 });

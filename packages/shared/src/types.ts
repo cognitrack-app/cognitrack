@@ -14,7 +14,7 @@ export interface AppEvent {
   appId: string;           // canonical app ID e.g. "win.vscode"
   category: Category;
   durationMs: number;
-  eventType: 'switch' | 'pickup' | 'break' | 'idle';
+  eventType: 'switch' | 'pickup' | 'break' | 'idle' | 'active';
   deviceType: DeviceType;
   timezone?: string;       // IANA timezone (e.g., "America/Los_Angeles") - ENG-09
 }
@@ -41,6 +41,8 @@ export interface AgentPayload {
   residueAtEOD: number;
   lastUpdated: string;            // ISO timestamp from device
   schemaVersion: number;          // Payload schema version for migration
+  /** Optional calculation revision; absent = legacy/unknown. */
+  cognitiveModelVersion?: string;
 }
 
 // Fields added by server when storing (optional for backward compat with old docs)
@@ -226,12 +228,15 @@ export interface RecoveryRadar {
 export interface DerivedDayMetrics {
   date: string;
   formula_version: string;
+  /** Calculation revision, additive to the existing wire schema. */
+  metric_model_revision?: string;
   /** Thirty exact local calendar dates, including today. Null = no observed source. */
   history_daily: { date: string; load_pct: number | null }[];
   /** Last server receipt of an agent upload, not a device clock or recompute time. */
   source_received_at: string | null;
   source_coverage: {
     phone_device_id: string | null;
+    agent_model_versions?: string[];
     desktop_device_ids: string[];
     skipped_desktop_ids: string[];
     hourly_timezone: string | null;
@@ -239,6 +244,9 @@ export interface DerivedDayMetrics {
     phone_active_hours: number | null;
     phone_switches: number | null;
     desktop_switches: number | null;
+    /** Sum over installations with internally consistent observed tab counts. */
+    observed_desktop_tab_switches?: number | null;
+    desktop_tab_counts_complete?: boolean;
     desktop_active_device_hours: number | null;
     observed_device_hours: number | null;
     focus_device_minutes: number;
@@ -268,7 +276,7 @@ export interface DerivedDayMetrics {
   context_switches_velocity_hourly: number[]; // 24 observed counts, or [] if unavailable
   context_switches_breaches: SwitchBreach[];
   context_switches_breach_count: number;
-  context_switches_volatility_level: 'NORMAL' | 'ELEVATED' | 'HIGH_VOLATILITY';
+  context_switches_volatility_level: 'NORMAL' | 'ELEVATED' | 'HIGH_VOLATILITY' | 'UNAVAILABLE';
   context_switches_baseline: number;
   context_switches_critical_threshold: number;
 
@@ -290,7 +298,7 @@ export interface DerivedDayMetrics {
   // ── Working Memory
   working_memory_strain_pct: number;
   working_memory_decay_level: 'NORMAL' | 'MODERATE' | 'SEVERE';
-  working_memory_neural_noise_index: number;  // 0–20, derived from velocity peak
+  working_memory_neural_noise_index: number | null; // 0–20 heuristic from actual hourly counts
 
   // ── Focus Blocks
   focus_blocks_duration_minutes_today: number;
@@ -305,11 +313,12 @@ export interface DerivedDayMetrics {
   recovery_duration_minutes_today: number;
   /** Union minutes of recorded qualifying breaks, excluding inferred sleep. */
   recovery_verified_break_minutes: number;
+  /** Inverse positive hourly load, null for unobserved periods; not measured recovery. */
   recovery_coefficient_by_period: {
-    morning: number;
-    noon: number;
-    afternoon: number;
-    evening: number;
+    morning: number | null;
+    noon: number | null;
+    afternoon: number | null;
+    evening: number | null;
   };
   recovery_vs_last_month_label: string;
 

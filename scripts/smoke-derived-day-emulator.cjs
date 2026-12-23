@@ -22,7 +22,7 @@ const protocol = {
 };
 const make = (deviceId, platform, n, load, day = date) => ({
   date: day, deviceId, platform, timezone: 'Europe/Copenhagen',
-  lastUpdated: day + 'T09:00:00Z', schemaVersion: 2,
+  lastUpdated: day + 'T09:00:00Z', schemaVersion: 2, cognitiveModelVersion: '4c.1',
   hourlyLoad: bins(load), hourlySwitches: bins(n), totalTimeMs: 3600000, totalSwitches: n,
   cognitiveLoadPct: load, cognitiveDebt: 20, wmCapacityRemaining: 80, residueAtEOD: 0.1,
   switchVelocityPeak: n / 5, peakLoadHour: 9,
@@ -45,7 +45,7 @@ const make = (deviceId, platform, n, load, day = date) => ({
   const derived = doc(db, 'users', uid, 'derived', date);
   const read = async () => (await getDocFromServer(derived)).data();
   const phone = make('phone-A', 'android', 3, 40);
-  const desktop = make('mac-A', 'darwin', 3, 80);
+  const desktop = { ...make('mac-A', 'darwin', 3, 80), tabSwitches: 2, hourlyTabSwitches: bins(2) };
   const writePhone = (p) => setDoc(session, { userId: uid, date, phoneMetrics: p,
     phoneMetricsByDevice: { [p.deviceId]: p } },
     { mergeFields: ['userId', 'date', 'phoneMetrics', new FieldPath('phoneMetricsByDevice', p.deviceId)] });
@@ -60,6 +60,13 @@ const make = (deviceId, platform, n, load, day = date) => ({
   await run();
   let d = await read();
   assert.equal(d.cognitive_debt_score_pct, 80);
+  assert.equal(d.cognitive_debt_points_absolute, 20);
+  assert.equal(d.metric_model_revision, '4c.1');
+  assert.deepEqual(d.source_coverage.agent_model_versions, ['4c.1']);
+  assert.equal(d.source_coverage.observed_desktop_tab_switches, 2);
+  assert.equal(d.source_coverage.desktop_tab_counts_complete, true);
+  assert.equal(d.context_switches_volatility_level, 'NORMAL');
+  assert.equal(d.recovery_coefficient_by_period.noon, null);
   assert.equal(d.focus_blocks_duration_minutes_today, 60);
   assert.equal(d.source_coverage.phone_active_hours, null);
   assert.deepEqual(d.context_switches_velocity_hourly, bins(3));
@@ -78,7 +85,7 @@ const make = (deviceId, platform, n, load, day = date) => ({
   assert.equal(d.context_switches_count_today, 13);
   assert.deepEqual(d.context_switches_velocity_hourly, bins(13));
   assert.deepEqual(d.combined_hourly_load, bins(58));
-  assert.equal(d.focus_blocks_duration_minutes_today, 84);
+  assert.equal(d.focus_blocks_duration_minutes_today, 90);
   assert.equal(d.recovery_verified_break_minutes, 5);
   assert.deepEqual(d.break_events, [protocol]);
   assert.equal(d.source_coverage.observed_device_hours, 2);
@@ -141,7 +148,7 @@ const make = (deviceId, platform, n, load, day = date) => ({
   await setDoc(doc(db, 'users', uid, 'sessions', next), { userId: uid, date: next, phoneMetrics: p2 });
   await recomputeDerivedDay(admin, uid, next);
   const onlyPhone = (await getDocFromServer(doc(db, 'users', uid, 'derived', next))).data();
-  assert.equal(onlyPhone.focus_blocks_duration_minutes_today, 24);
+  assert.equal(onlyPhone.focus_blocks_duration_minutes_today, 30);
   assert.equal(onlyPhone.cognitive_debt_score_pct, 40);
   assert.equal(onlyPhone.source_coverage.desktop_active_device_hours, null);
   console.log('PASS phone-only derived persisted');

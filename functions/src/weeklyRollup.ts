@@ -20,9 +20,8 @@ import type {
   UserConfig,
   WeeklyReport,
 } from '@cognitrack/shared';
-import { resolveSessionBreakEvents } from '@cognitrack/shared';
 import { defaultConfig, recomputeDerivedDay } from './merge';
-import { calibratedThresholds, previousDate, recordedBreakMinutes, summarizeDay } from './daySources';
+import { calibratedThresholds, previousDate, recordedBreakEvents, recordedBreakMinutes, summarizeDay } from './daySources';
 import { invalidateDerivedCache } from './cache';
 
 export const weeklyRollup = onSchedule(
@@ -75,7 +74,7 @@ export const weeklyRollup = onSchedule(
         const allSummaries = validSessions.map(summarizeDay);
         const summaries = allSummaries.filter(s => s.sources.length > 0);
         const recoveryDays = allSummaries.flatMap(s => {
-          const events = resolveSessionBreakEvents(s.session);
+          const events = recordedBreakEvents(s.session);
           return s.sources.length || events.length ? [recordedBreakMinutes(events)] : [];
         });
         if (!summaries.length && !recoveryDays.length) continue;
