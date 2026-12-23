@@ -26,7 +26,7 @@ Fresh local checks:
 - RED/GREEN regression runs: six engine cases, ten server arithmetic/aggregation cases, tab coverage, inferred-sleep presentation, short/zero-length break evidence, and revision-aware calibration. Desktop batch integration also verifies residue decay to the end of real sampled spans, switch count and version tag.
 - Real compiled server projection regenerates byte-for-byte; fixture matches companion mobile test fixture. SHA-256: `a722a25ff1f03ba54ad4f42359ace764dd917d71e766978225515186b16dc735`.
 - `git diff --check` — PASS.
-- Local Auth/Firestore emulators started, but SDK metadata lookup caused the execution security reviewer to block the smoke run. No local persistence/rules PASS is claimed for this phase. Core CI exercises both the persisted projection and actual Functions triggers; require those checks before merge. No production service was deployed or queried.
+- Local Auth/Firestore emulators started, but SDK metadata lookup caused the execution security reviewer to block the smoke run. No local persistence/rules PASS is claimed for this phase. Initial core CI passed persistence/rules, but caught two stale 4B focus-duration expectations in the actual trigger smoke (84 vs the corrected 90 device-minutes). The test now independently asserts phone-only 30, desktop-only 60, and both 90, along with version and tab coverage. Require a fresh successful run before merge. No production service was deployed or queried.
 - Native Electron startup, real Windows/Apple/Android devices, and production deployment are not verified in this phase.
 
 ## Rollout and next gate
