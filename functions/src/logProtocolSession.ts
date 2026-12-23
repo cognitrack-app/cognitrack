@@ -8,7 +8,7 @@
  *
  * Writes to: /users/{uid}/protocol_sessions/{sessionId}
  *
- * Also updates the parent session doc's break_events array (merge) so
+ * Also atomically appends to the parent session's server-owned protocolBreakEvents so
  * that the Recovery Coefficient chart reflects protocol completions
  * alongside idle-gap breaks detected by batchProcessor.ts.
  */
@@ -24,6 +24,8 @@ interface LogProtocolSessionRequest {
   duration_completed_sec: number;   // seconds actually spent (< full duration if abandoned)
   debt_before:            number;   // cognitive debt % at tap time — client sends this
   date:                   string;   // YYYY-MM-DD
+  /** Optional installation provenance, not a destination for protocol writes. */
+  device_id?: string;
 }
 
 export const logProtocolSession = onCall(
@@ -34,9 +36,17 @@ export const logProtocolSession = onCall(
 
     const data = request.data as LogProtocolSessionRequest;
 
-    // Validate required fields
-    if (!data.protocol_id || !data.status || !data.date) {
-      throw new HttpsError('invalid-argument', 'protocol_id, status, and date are required.');
+    if (!data || typeof data.protocol_id !== 'string' || !data.protocol_id.trim() ||
+        typeof data.protocol_name !== 'string' ||
+        !['STARTED', 'COMPLETED', 'ABANDONED'].includes(data.status) ||
+        typeof data.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.date) ||
+        !Number.isFinite(Date.parse(data.date)) ||
+        new Date(Date.parse(data.date)).toISOString().slice(0, 10) !== data.date ||
+        !Number.isFinite(data.duration_completed_sec) || data.duration_completed_sec < 0 ||
+        data.duration_completed_sec > 86400 ||
+        !Number.isFinite(data.debt_before) || data.debt_before < 0 || data.debt_before > 100 ||
+        (data.device_id !== undefined && (typeof data.device_id !== 'string' || !data.device_id.trim()))) {
+      throw new HttpsError('invalid-argument', 'Invalid protocol session fields.');
     }
 
     const db = getFirestore();
@@ -49,7 +59,8 @@ export const logProtocolSession = onCall(
       .collection('protocol_sessions')
       .doc(); // auto-ID
 
-    await sessionRef.set({
+    const batch = db.batch();
+    batch.set(sessionRef, {
       protocol_id:            data.protocol_id,
       protocol_name:          data.protocol_name,
       status:                 data.status,
@@ -57,15 +68,16 @@ export const logProtocolSession = onCall(
       debt_before:            data.debt_before,
       date:                   data.date,
       created_at:             now,
+      ...(data.device_id ? { device_id: data.device_id } : {}),
     });
 
     // ── If COMPLETED, also inject a BreakEvent into today's session doc ──────
     // This ensures the Recovery Coefficient chart reflects protocol completions
     // alongside idle-gap breaks from batchProcessor.
-    if (data.status === 'COMPLETED' && durationMinutes >= 4) {
+    if (data.status === 'COMPLETED' && data.duration_completed_sec >= 240) {
       // Estimate debt_after: structured protocols typically reduce load 8–15%
-      // We use a conservative 10% drop. Real debt_after will be overwritten
-      // on the next agent sync (batchProcessor re-runs every 30 min).
+      // The pre-existing heuristic estimates a 10-point drop; it is not
+      // a physiological measurement. Device syncs do not overwrite it.
       const estimatedDebtAfter = Math.max(0, data.debt_before - 10);
       const ptsRecovered       = data.debt_before - estimatedDebtAfter;
       const efficiencyPct      = data.debt_before === 0
@@ -73,8 +85,8 @@ export const logProtocolSession = onCall(
         : Math.round((ptsRecovered / data.debt_before) * 100);
 
       const breakEvent: BreakEvent = {
-        start_time:       now,
-        end_time:         new Date(Date.now() + data.duration_completed_sec * 1000).toISOString(),
+        start_time:       new Date(Date.parse(now) - data.duration_completed_sec * 1000).toISOString(),
+        end_time:         now,
         activity_type:    'STRUCTURED',
         duration_minutes: durationMinutes,
         debt_before:      data.debt_before,
@@ -83,22 +95,18 @@ export const logProtocolSession = onCall(
         efficiency_pct:   efficiencyPct,
       };
 
-      // Merge into /sessions/{date}.phoneMetrics.break_events
-      // (phone is used as the canonical break event source for the
-      // derivations pipeline — desktop breaks are merged in derivations.ts)
-      await db
-        .collection('users').doc(uid)
-        .collection('sessions').doc(data.date)
-        .set(
-          {
-            phoneMetrics: {
-              break_events: FieldValue.arrayUnion(breakEvent),
-            },
-          },
-          { merge: true }
-        );
+      // Server-owned, durable event array. Phone uploads replace their own
+      // snapshots only. Keeping protocol data outside both mirrors prevents
+      // a device switch or a later sync from deleting a completed protocol.
+      const dayRef = db.collection('users').doc(uid).collection('sessions').doc(data.date);
+      batch.set(dayRef, {
+        userId: uid,
+        date: data.date,
+        protocolBreakEvents: FieldValue.arrayUnion(breakEvent),
+      }, { merge: true });
     }
 
+    await batch.commit();
     return { success: true, session_id: sessionRef.id };
   }
 );

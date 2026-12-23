@@ -20,6 +20,7 @@ import type {
   UserConfig,
   WeeklyReport,
 } from '@cognitrack/shared';
+import { resolveSessionBreakEvents, withResolvedPhoneMetrics } from '@cognitrack/shared';
 import { computeDerivedDayMetrics } from './derivations';
 import { invalidateDerivedCache } from './cache';
 
@@ -75,9 +76,12 @@ export const weeklyRollup = onSchedule(
           )
         );
 
+        // Phase 3D.5: resolve per-device phone payloads (phoneMetricsByDevice
+        // with legacy phoneMetrics fallback) so the rollup, backfill, and
+        // auto-calibration all read one authoritative payload per session.
         const validSessions: SessionDocument[] = sessionDocs
           .filter(d => d.exists)
-          .map(d => d.data() as SessionDocument);
+          .map(d => withResolvedPhoneMetrics(d.data() as SessionDocument));
 
         if (validSessions.length === 0) continue;
 
@@ -131,9 +135,7 @@ export const weeklyRollup = onSchedule(
         });
         const recoveryMinutes = validSessions.map(s => {
           // Use verified break minutes (same logic as derivations.ts)
-          const phoneB = s.phoneMetrics?.break_events ?? [];
-          const desktopB = Object.values(s.desktopSessions ?? {}).flatMap(d => d.break_events ?? []);
-          const verified = [...phoneB, ...desktopB]
+          const verified = resolveSessionBreakEvents(s)
             .filter(b => b.efficiency_pct >= 40)
             .reduce((sum, b) => sum + b.duration_minutes, 0);
           if (verified > 0) return verified;

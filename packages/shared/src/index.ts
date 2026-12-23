@@ -7,6 +7,7 @@ export * from './appNormalizer';
 export * from './fragmentation';
 export * from './cognitiveEngine';
 export * from './syncUtils';
+export * from './phoneMetricsResolution';
 export * from './sync/queue';
 export * from './sync/debounce';
 export * from './sync/heartbeat';

@@ -19,7 +19,7 @@ const CACHE_DOC_ID = 'derived14day';
 
 // Version hash for auto-invalidation on code changes
 // This is a hash of the derivations.ts file content - update when derivations logic changes
-const COMPUTATION_VERSION = 'derivations-v1.3.0'; // Increment when derivations.ts logic changes
+const COMPUTATION_VERSION = 'derivations-v1.4.0'; // Increment when derivations.ts logic changes
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 

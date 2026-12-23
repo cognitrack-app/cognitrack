@@ -36,18 +36,20 @@ service cloud.firestore {
     match /users/{uid}/sessions/{date} {
       allow read: if request.auth != null && request.auth.uid == uid;
 
-      // Create: phoneMetrics, desktopSessions, deletedAt, updatedAt
+      // Create: phoneMetrics, phoneMetricsByDevice, desktopSessions, deletedAt, updatedAt
       allow create: if request.auth != null
         && request.auth.uid == uid
         && request.resource.data.keys().hasOnly([
           'userId', 'deviceId', 'date', 'timezone',
-          'phoneMetrics', 'desktopSessions',
+          'phoneMetrics', 'phoneMetricsByDevice', 'desktopSessions',
           'deletedAt', 'updatedAt'
         ])
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.date == date
         && (!('phoneMetrics' in request.resource.data)
             || request.resource.data.phoneMetrics is map)
+        && (!('phoneMetricsByDevice' in request.resource.data)
+            || request.resource.data.phoneMetricsByDevice is map)
         && (!('desktopSessions' in request.resource.data)
             || request.resource.data.desktopSessions is map);
 
@@ -56,7 +58,7 @@ service cloud.firestore {
         && request.auth.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'userId', 'deviceId', 'date', 'timezone',
-          'phoneMetrics', 'desktopSessions',
+          'phoneMetrics', 'phoneMetricsByDevice', 'desktopSessions',
           'deletedAt', 'updatedAt',
           // Cloud-write fields written by mergeAgentData Cloud Function
           'combinedLoad',
@@ -72,6 +74,8 @@ service cloud.firestore {
         ])
         && (!('phoneMetrics' in request.resource.data)
             || request.resource.data.phoneMetrics is map)
+        && (!('phoneMetricsByDevice' in request.resource.data)
+            || request.resource.data.phoneMetricsByDevice is map)
         && (!('desktopSessions' in request.resource.data)
             || request.resource.data.desktopSessions is map);
 

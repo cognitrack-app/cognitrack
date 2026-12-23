@@ -17,6 +17,7 @@
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import type { SessionDocument, UserConfig } from '@cognitrack/shared';
+import { withResolvedPhoneMetrics } from '@cognitrack/shared';
 
 export const calibrateBaselines = onSchedule(
   { schedule: '30 3 * * *', timeZone: 'Europe/Copenhagen', region: 'us-central1' },
@@ -48,7 +49,10 @@ export const calibrateBaselines = onSchedule(
 
       if (sessionsSnap.size < 7) continue;
 
-      const sessions: SessionDocument[] = sessionsSnap.docs.map(d => d.data() as SessionDocument);
+      // Phase 3D.5: calibration must see the same authoritative phone
+      // payload the derivations pipeline uses (per-device map or legacy).
+      const sessions: SessionDocument[] = sessionsSnap.docs
+        .map(d => withResolvedPhoneMetrics(d.data() as SessionDocument));
 
       // Average hourly switches across all days
       const dailyAvgSwitches = sessions.map(s => {
