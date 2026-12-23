@@ -64,6 +64,10 @@ export interface PhoneSyncPayload extends AgentPayload {
 
 export interface DesktopSyncPayload extends AgentPayload {
   platform: 'darwin' | 'win32';
+  // Additive: absent means no verified browser observation for the day.
+  // totalSwitches/hourlySwitches include both observed app and tab switches.
+  tabSwitches?: number;
+  hourlyTabSwitches?: number[];
   totalFocusedTime: number;       // hours
   switchVelocityPeak: number;
   peakLoadHour: number;

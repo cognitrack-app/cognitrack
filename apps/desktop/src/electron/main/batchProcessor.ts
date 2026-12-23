@@ -47,8 +47,8 @@ export function persistBatch(
   // Local observation spans are not cognitive switches. Feed only real
   // transitions and confirmed breaks to the unchanged shared engine.
   const cognitiveEvents: AppEvent[] = rawEvents.flatMap(event =>
-    event.eventType === 'switch' || event.eventType === 'break'
-      ? [{ ...event, eventType: event.eventType }] : []);
+    event.eventType === 'switch' || event.eventType === 'tab-switch' || event.eventType === 'break'
+      ? [{ ...event, eventType: event.eventType === 'break' ? 'break' : 'switch' }] : []);
   for (const span of getObservedBreaks(rawEvents)) {
     cognitiveEvents.push({ id: `idle-${span.start}`, timestamp: span.start, appId: 'idle', category: 'productive',
       eventType: 'break', durationMs: span.end - span.start, deviceType: 'desktop' });
@@ -89,7 +89,11 @@ export function persistBatch(
     passiveWaste: categoryBreakdown.passiveWaste,
   };
 
-  const switchEvents     = rawEvents.filter(e => e.eventType === 'switch');
+  const switchEvents = rawEvents.filter(e => e.eventType === 'switch' || e.eventType === 'tab-switch');
+  const tabEvents = switchEvents.filter(e => e.eventType === 'tab-switch');
+  const observedTabs = tabEvents.length > 0 || rawEvents.some(e => e.eventType === 'tab-baseline');
+  const hourlyTabSwitches = Array<number>(24).fill(0);
+  for (const event of tabEvents) hourlyTabSwitches[new Date(event.timestamp).getHours()]!++;
   const totalSwitches    = switchEvents.length;
   const hourlySwitches = Array<number>(24).fill(0);
   for (const event of switchEvents) hourlySwitches[new Date(event.timestamp).getHours()]!++;
@@ -133,6 +137,7 @@ export function persistBatch(
     date: date,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     hourlySwitches,
+    ...(observedTabs ? { tabSwitches: tabEvents.length, hourlyTabSwitches } : {}),
     totalTimeMs: totalDuration,
     categoryBreakdown: desktopCategoryBreakdown, // Use shared calculated breakdown (ENG-15)
   };
@@ -151,6 +156,8 @@ export function persistBatch(
     totalSwitches,
     totalTimeMs: totalDuration,
     hourlySwitches: JSON.stringify(hourlySwitches),
+    tabSwitches: observedTabs ? tabEvents.length : null,
+    hourlyTabSwitches: observedTabs ? JSON.stringify(hourlyTabSwitches) : null,
     totalFocusedTime,
     switchVelocityPeak,
     peakLoadHour:        report.peakLoadHour,

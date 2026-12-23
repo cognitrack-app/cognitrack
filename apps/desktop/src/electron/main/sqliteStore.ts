@@ -10,7 +10,7 @@ export interface RawEventInsert {
   timestamp: number;
   appId: string;
   category: Category;
-  eventType: 'switch' | 'idle' | 'break' | 'active' | 'idle-span';
+  eventType: 'switch' | 'idle' | 'break' | 'active' | 'idle-span' | 'tab-switch' | 'tab-baseline';
   durationMs: number;
   deviceType: DeviceType;
 }
@@ -35,6 +35,8 @@ export interface DailyMetricsRow {
   residueAtEOD: number;
   totalSwitches: number;
   totalTimeMs: number | null; // null for pre-capture snapshots
+  tabSwitches: number | null; // null when no browser observation was accepted
+  hourlyTabSwitches: string | null;
   hourlySwitches: string | null; // JSON array, null for pre-capture snapshots
   totalFocusedTime: number;
   switchVelocityPeak: number;
@@ -107,6 +109,8 @@ export class SQLiteStore {
         totalSwitches       INTEGER NOT NULL DEFAULT 0,
         totalTimeMs         INTEGER,
         hourlySwitches      TEXT,
+        tabSwitches         INTEGER,
+        hourlyTabSwitches   TEXT,
         totalFocusedTime    REAL NOT NULL DEFAULT 0,
         switchVelocityPeak  REAL NOT NULL DEFAULT 0,
         peakLoadHour        INTEGER NOT NULL DEFAULT 0,
@@ -140,6 +144,8 @@ export class SQLiteStore {
       const columns = this.db.pragma('table_info(daily_metrics)') as { name: string }[];
       if (!columns.some(column => column.name === 'totalTimeMs')) this.db.exec('ALTER TABLE daily_metrics ADD COLUMN totalTimeMs INTEGER');
       if (!columns.some(column => column.name === 'hourlySwitches')) this.db.exec('ALTER TABLE daily_metrics ADD COLUMN hourlySwitches TEXT');
+      if (!columns.some(column => column.name === 'tabSwitches')) this.db.exec('ALTER TABLE daily_metrics ADD COLUMN tabSwitches INTEGER');
+      if (!columns.some(column => column.name === 'hourlyTabSwitches')) this.db.exec('ALTER TABLE daily_metrics ADD COLUMN hourlyTabSwitches TEXT');
       const existing = this.db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='capture_dirty_days'`).get();
       this.db.exec(`CREATE TABLE IF NOT EXISTS capture_dirty_days (day TEXT PRIMARY KEY NOT NULL)`);
       if (!existing) {
@@ -171,7 +177,7 @@ export class SQLiteStore {
 
   getLatestCaptureEnd(): number {
     const row = this.db.prepare(`SELECT MAX(timestamp + durationMs) AS latest FROM app_events
-      WHERE eventType IN ('active', 'idle-span')`).get() as { latest: number | null };
+      WHERE eventType IN ('active', 'idle-span', 'tab-switch', 'tab-baseline')`).get() as { latest: number | null };
     return row.latest ?? 0;
   }
 
@@ -222,7 +228,7 @@ export class SQLiteStore {
     start.setHours(0, 0, 0, 0);
     const row = this.db.prepare(`
       SELECT COUNT(*) as count FROM app_events
-      WHERE timestamp >= ? AND eventType = 'switch'
+      WHERE timestamp >= ? AND eventType IN ('switch', 'tab-switch')
     `).get(start.getTime()) as { count: number };
     return row.count;
   }
@@ -238,7 +244,7 @@ export class SQLiteStore {
         CAST(strftime('%H', timestamp / 1000, 'unixepoch', 'localtime') AS INTEGER) AS hour,
         COUNT(*) AS switches
       FROM app_events
-      WHERE timestamp >= ? AND timestamp < ? AND eventType = 'switch'
+      WHERE timestamp >= ? AND timestamp < ? AND eventType IN ('switch', 'tab-switch')
       GROUP BY hour
       ORDER BY hour
     `).all(start.getTime(), end.getTime()) as { hour: number; switches: number }[];
@@ -255,11 +261,11 @@ export class SQLiteStore {
       this.db.prepare(`
         INSERT INTO daily_metrics (
           date, cognitiveDebt, cognitiveLoadPct, wmCapacityRemaining,
-          residueAtEOD, totalSwitches, totalTimeMs, hourlySwitches, totalFocusedTime, switchVelocityPeak,
+          residueAtEOD, totalSwitches, totalTimeMs, hourlySwitches, tabSwitches, hourlyTabSwitches, totalFocusedTime, switchVelocityPeak,
           peakLoadHour, hourlyLoad, categoryBreakdown, synced, updatedAt
         ) VALUES (
           @date, @cognitiveDebt, @cognitiveLoadPct, @wmCapacityRemaining,
-          @residueAtEOD, @totalSwitches, @totalTimeMs, @hourlySwitches, @totalFocusedTime, @switchVelocityPeak,
+          @residueAtEOD, @totalSwitches, @totalTimeMs, @hourlySwitches, @tabSwitches, @hourlyTabSwitches, @totalFocusedTime, @switchVelocityPeak,
           @peakLoadHour, @hourlyLoad, @categoryBreakdown, 0, @updatedAt
         )
         ON CONFLICT(date) DO UPDATE SET
@@ -270,6 +276,8 @@ export class SQLiteStore {
           totalSwitches       = excluded.totalSwitches,
           totalTimeMs         = excluded.totalTimeMs,
           hourlySwitches      = excluded.hourlySwitches,
+          tabSwitches         = excluded.tabSwitches,
+          hourlyTabSwitches   = excluded.hourlyTabSwitches,
           totalFocusedTime    = excluded.totalFocusedTime,
           switchVelocityPeak  = excluded.switchVelocityPeak,
           peakLoadHour        = excluded.peakLoadHour,

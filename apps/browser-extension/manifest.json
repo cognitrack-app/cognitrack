@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "CogniTrack Tab Activity",
+  "version": "0.1.0",
+  "description": "Opt-in tab activation counts for your local CogniTrack desktop agent. No page content or browsing history.",
+  "minimum_chrome_version": "102",
+  "incognito": "not_allowed",
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "CogniTrack tab tracking" }
+}

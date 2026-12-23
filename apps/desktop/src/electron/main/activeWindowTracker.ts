@@ -2,6 +2,7 @@ import { powerMonitor } from 'electron';
 import { performance } from 'node:perf_hooks';
 import { normalizeAppId, resolveCategory, type Category } from '@cognitrack/shared';
 import type { RawEventInsert, SQLiteStore } from './sqliteStore';
+import type { BrowserSignal } from './browserProtocol';
 import type { Result as ActiveWinResult, Options as ActiveWinOptions } from 'active-win' with { 'resolution-mode': 'import' };
 
 const POLL_INTERVAL_MS = 5_000;
@@ -67,6 +68,10 @@ export class ActiveWindowTracker {
   private latestWall = 0;
   private locked = false;
   private suspended = false;
+  private tabEpoch = 0;
+  private tabReadInFlight = false;
+  private tabBaseline: { browserAppId: string; connectionId: string; windowId: number; tabId: number } | null = null;
+  private tabObservedDay: string | null = null;
 
   constructor(
     private readonly store: SQLiteStore,
@@ -86,6 +91,7 @@ export class ActiveWindowTracker {
     this.running = true;
     this.generation++;
     this.previous = null;
+    this.resetBrowserCapture();
     this.locked = false;
     this.suspended = false;
     this.intervalId = this.deps.setInterval(async () => {
@@ -95,7 +101,7 @@ export class ActiveWindowTracker {
       try { await this.poll(generation); }
       catch {
         if (this.valid(generation)) {
-          this.previous = null;
+          this.clearObservation();
           console.warn('[tracker] Observation failed; skipping unknown interval');
         }
       } finally { if (this.pollingGeneration === generation) this.pollingGeneration = null; }
@@ -122,22 +128,72 @@ export class ActiveWindowTracker {
 
   isRunning(): boolean { return this.running; }
 
-  private resetObservation(): void { this.generation++; this.previous = null; }
+  resetBrowserCapture(): void { this.tabEpoch++; this.tabBaseline = null; }
+  private clearObservation(): void { this.previous = null; this.resetBrowserCapture(); }
+  private resetObservation(): void { this.generation++; this.clearObservation(); }
   private readonly onLock = () => { this.locked = true; this.resetObservation(); };
   private readonly onUnlock = () => { this.locked = false; this.resetObservation(); };
   private readonly onSuspend = () => { this.suspended = true; this.resetObservation(); };
   private readonly onResume = () => { this.suspended = false; this.resetObservation(); };
 
   private idleSeconds(): number | null {
-    const state = this.deps.monitor.getSystemIdleState(IDLE_THRESHOLD_S);
-    const seconds = this.deps.monitor.getSystemIdleTime();
-    if (state === 'locked' || state === 'unknown' || !Number.isFinite(seconds) || seconds < 0) return null;
-    return seconds;
+    try {
+      const state = this.deps.monitor.getSystemIdleState(IDLE_THRESHOLD_S);
+      const seconds = this.deps.monitor.getSystemIdleTime();
+      if (state === 'locked' || state === 'unknown' || !Number.isFinite(seconds) || seconds < 0) return null;
+      return seconds;
+    } catch { return null; }
+  }
+
+  /** Browser identities are transient. Only a verified foreground browser
+   * transition is persisted, as a zero-duration event with its app ID. */
+  async recordBrowserObservation(signal: BrowserSignal, authorized: () => boolean): Promise<void> {
+    const { browser, connectionId, continuous, observation } = signal;
+    if (!authorized()) return;
+    if (observation.kind === 'blur') {
+      if (this.tabBaseline?.connectionId === connectionId) this.resetBrowserCapture();
+      return;
+    }
+    if (!continuous) this.resetBrowserCapture();
+    const generation = this.generation;
+    let idle = this.idleSeconds();
+    if (!this.valid(generation) || idle === null || idle >= IDLE_THRESHOLD_S || this.tabReadInFlight) {
+      this.resetBrowserCapture(); return;
+    }
+    const wall = this.deps.now(), mono = this.deps.monotonicNow();
+    if (!Number.isSafeInteger(wall) || wall < this.latestWall) { this.resetBrowserCapture(); return; }
+    const epoch = this.tabEpoch;
+    this.tabReadInFlight = true;
+    try {
+      const result = await this.deps.readActiveWindow();
+      if (!authorized() || !this.valid(generation) || epoch !== this.tabEpoch) return;
+      idle = this.idleSeconds();
+      const latency = this.deps.monotonicNow() - mono;
+      const elapsedWall = this.deps.now() - wall;
+      if (idle === null || idle >= IDLE_THRESHOLD_S || latency < 0 || latency > 2_000 ||
+          Math.abs(elapsedWall - latency) > MAX_CLOCK_DRIFT_MS) { this.resetBrowserCapture(); return; }
+      const platform = process.platform === 'win32' ? 'win32' : 'darwin';
+      const browserAppId = `${platform === 'win32' ? 'win' : 'mac'}.${browser}`;
+      const name = result?.owner?.name?.trim();
+      if (!name || normalizeAppId(name, platform) !== browserAppId) { this.resetBrowserCapture();return; }
+      const baseline = this.tabBaseline;
+      const switched = observation.kind === 'activate' && continuous && baseline?.browserAppId === browserAppId &&
+        baseline.connectionId === connectionId && baseline.windowId === observation.windowId && baseline.tabId !== observation.tabId;
+      const day = new Date(wall).toDateString();
+      if (switched || day !== this.tabObservedDay) {
+        this.store.insertEvent({ timestamp: wall, appId: browserAppId, category: resolveCategory(browserAppId),
+          eventType: switched ? 'tab-switch' : 'tab-baseline', durationMs: 0, deviceType: 'desktop' });
+        this.tabObservedDay = day;
+      }
+      this.latestWall = Math.max(this.latestWall, wall);
+      this.tabBaseline = { browserAppId, connectionId, windowId: observation.windowId, tabId: observation.tabId };
+    } catch { if (epoch === this.tabEpoch) this.resetBrowserCapture(); }
+    finally { this.tabReadInFlight = false; }
   }
 
   private async poll(generation: number): Promise<void> {
     const before = this.idleSeconds();
-    if (before === null) { this.previous = null; return; }
+    if (before === null) { this.clearObservation(); return; }
     let idleSeconds = before;
     let foreground: Foreground | null = null;
     if (before < IDLE_THRESHOLD_S) {
@@ -148,12 +204,12 @@ export class ActiveWindowTracker {
       if (!this.valid(generation)) return;
       const after = this.idleSeconds();
       if (after === null || this.deps.monotonicNow() - started > POLL_INTERVAL_MS) {
-        this.previous = null; return;
+        this.clearObservation(); return;
       }
       idleSeconds = after;
       if (after < IDLE_THRESHOLD_S) {
         const name = result?.owner?.name?.trim();
-        if (!name) { this.previous = null; return; }
+        if (!name) { this.clearObservation(); return; }
         const appId = normalizeAppId(name, process.platform === 'win32' ? 'win32' : 'darwin');
         // Canonical IDs intentionally collapse aliases (e.g. Warp and Terminal).
         // Keep the observed identity in memory only, so distinct apps can switch.
@@ -167,7 +223,7 @@ export class ActiveWindowTracker {
   private observe(next: Sample): void {
     const prev = this.previous;
     if (!Number.isSafeInteger(next.wall) || next.wall < this.latestWall) {
-      this.previous = null;
+      this.clearObservation();
       return;
     }
     this.latestWall = next.wall;
@@ -175,9 +231,11 @@ export class ActiveWindowTracker {
     const monoGap = prev ? next.monotonic - prev.monotonic : 0;
     if (!prev || wallGap <= 0 || monoGap <= 0 || wallGap > MAX_SAMPLE_GAP_MS || monoGap > MAX_SAMPLE_GAP_MS ||
         Math.abs(wallGap - monoGap) > MAX_CLOCK_DRIFT_MS) {
+      if (prev || !next.foreground || this.tabBaseline?.browserAppId !== next.foreground.appId) this.resetBrowserCapture();
       this.previous = next;
       return;
     }
+    if (!next.foreground || (this.tabBaseline && this.tabBaseline.browserAppId !== next.foreground.appId)) this.resetBrowserCapture();
     const events: RawEventInsert[] = [];
     if (prev.foreground && next.foreground) {
       appendInterval(events, prev.wall, next.wall, prev.foreground);

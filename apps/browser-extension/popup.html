@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CogniTrack pairing</title>
+<style>
+body{font:14px system-ui,sans-serif;width:270px;margin:16px;color:#1b2935;background:#fff}h1{font-size:17px;margin:0 0 12px}p{line-height:1.5}label{display:block;font-weight:600;margin:12px 0 4px}input,select,button{box-sizing:border-box;font:inherit;width:100%;padding:8px;border:1px solid #aeb8bf;border-radius:4px}button{margin-top:12px;background:#1b2935;color:white;cursor:pointer}button:disabled{opacity:.55}#disconnect{background:white;color:#1b2935}#status{min-height:20px;overflow-wrap:anywhere}small{color:#536575} </style></head>
+<body><h1>CogniTrack tab tracking</h1><p id="status" role="status">Checking pairing…</p>
+<form id="pair"><label for="browser">Browser</label><select id="browser"><option value="chrome">Google Chrome</option><option value="edge">Microsoft Edge</option><option value="brave">Brave</option></select>
+<label for="code">Pairing code</label><input id="code" type="password" autocomplete="off" required placeholder="Paste code from desktop tray"><button id="connect" type="submit">Pair with desktop</button></form>
+<button id="disconnect" type="button" hidden>Disconnect</button><p><small>Copy a fresh code from the signed-in desktop tray. Only focused tab activations are counted; page titles, URLs and private windows are not collected.</small></p>
+<script src="popup.js"></script></body></html>
