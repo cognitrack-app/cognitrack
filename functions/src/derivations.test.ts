@@ -432,4 +432,33 @@ describe('derivations', () => {
     expect(d.data_completeness_pct).toBe(0);
   });
 
+  it('provides thirty exact calendar days with nullable history, not invented zeros', () => {
+    const old = { ...goldPhone, date: '2026-03-26', cognitiveLoadPct: 60 };
+    const zero = { ...goldPhone, date: '2026-04-23', cognitiveLoadPct: 0 };
+    const d = computeDerivedDayMetrics({ date: goldPhone.date, phoneMetrics: goldPhone }, [
+      { date: old.date, phoneMetrics: old }, { date: zero.date, phoneMetrics: zero },
+    ], mockConfig);
+    expect(d.history_daily).toHaveLength(30);
+    expect(d.history_daily[0]).toMatchObject({ date: old.date, load_pct: 60 });
+    expect(d.history_daily[1]).toMatchObject({ date: '2026-03-27', load_pct: null });
+    expect(d.history_daily[28]).toMatchObject({ date: zero.date, load_pct: 0 });
+    expect(d.history_daily[29]).toMatchObject({ date: goldPhone.date, load_pct: 40 });
+  });
+  it('does not compare different installations as like-for-like history', () => {
+    const previous = { ...goldPhone, deviceId: 'other-phone', date: '2026-04-17', cognitiveLoadPct: 20 };
+    const yesterday = { ...previous, date: '2026-04-23' };
+    const d = computeDerivedDayMetrics({ date: goldPhone.date, phoneMetrics: goldPhone }, [
+      { date: previous.date, phoneMetrics: previous }, { date: yesterday.date, phoneMetrics: yesterday },
+    ], mockConfig);
+    expect(d.source_coverage.same_weekday_comparable).toBe(false);
+    expect(d.source_coverage.phone_yesterday_comparable).toBe(false);
+    expect(d.source_coverage.focus_history_comparable).toBe(false);
+    expect(d.data_completeness_pct).toBe(29);
+  });
+  it('does not treat a device timestamp as a server receipt', () => {
+    const d = computeDerivedDayMetrics({ date: goldPhone.date, phoneMetrics: goldPhone }, [], mockConfig);
+    expect(d.data_sync_last_synced_at).toBe('');
+    expect(d.data_sync_status).toBe('OFFLINE');
+  });
+
 });

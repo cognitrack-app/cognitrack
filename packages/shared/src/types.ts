@@ -226,6 +226,10 @@ export interface RecoveryRadar {
 export interface DerivedDayMetrics {
   date: string;
   formula_version: string;
+  /** Thirty exact local calendar dates, including today. Null = no observed source. */
+  history_daily: { date: string; load_pct: number | null }[];
+  /** Last server receipt of an agent upload, not a device clock or recompute time. */
+  source_received_at: string | null;
   source_coverage: {
     phone_device_id: string | null;
     desktop_device_ids: string[];
@@ -233,6 +237,8 @@ export interface DerivedDayMetrics {
     hourly_timezone: string | null;
     hourly_switches_complete: boolean;
     phone_active_hours: number | null;
+    phone_switches: number | null;
+    desktop_switches: number | null;
     desktop_active_device_hours: number | null;
     observed_device_hours: number | null;
     focus_device_minutes: number;
@@ -245,6 +251,8 @@ export interface DerivedDayMetrics {
     same_weekday_comparable: boolean;
     phone_yesterday_comparable: boolean;
     focus_history_comparable: boolean;
+    debt_yesterday_comparable: boolean;
+    residue_history_comparable: boolean;
   };
 
   // ── Cognitive Debt

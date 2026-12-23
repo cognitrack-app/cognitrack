@@ -2,10 +2,10 @@
 const assert = require('node:assert/strict');
 const { initializeApp } = require('firebase/app');
 const { getAuth, connectAuthEmulator, signInAnonymously } = require('firebase/auth');
-const { initializeFirestore, connectFirestoreEmulator, doc, setDoc, getDocFromServer, terminate, FieldPath } = require('firebase/firestore');
+const { initializeFirestore, connectFirestoreEmulator, doc, setDoc, getDocFromServer, terminate, FieldPath, serverTimestamp, Timestamp, query, collection, orderBy, documentId, startAt, endAt, getDocsFromServer } = require('firebase/firestore');
 const { initializeApp: initializeAdmin } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
-const { recomputeDerivedDay } = require('../functions/lib/merge');
+const { recomputeDerivedDay, refreshDependentDays } = require('../functions/lib/merge');
 
 const host = process.env.FIRESTORE_EMULATOR_HOST;
 const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
@@ -101,11 +101,28 @@ const make = (deviceId, platform, n, load, day = date) => ({
   await setDoc(doc(db, 'users', uid, 'sessions', '2026-12-24'), {
     userId: uid, date: '2026-12-24', phoneMetrics: make('phone-A', 'android', 1, 100, '2026-12-24'),
   });
-  await run();
+  await refreshDependentDays(admin, uid, yesterday);
   d = await read();
   assert.deepEqual(d.heatmap_weekly[6].hourly_load, bins(60));
   assert.deepEqual(d.source_coverage.history_observed_dates, [yesterday]);
-  console.log('PASS exact date and fresh historical data');
+  assert.equal(d.history_daily.length, 30);
+  assert.equal(d.history_daily.at(-2).load_pct, 20);
+  assert.equal(d.history_daily.at(-3).load_pct, null);
+  assert.equal(d.source_received_at, null);
+  await assert.rejects(() => setDoc(session, { updatedAt: Timestamp.fromMillis(0) }, { merge: true }));
+  await setDoc(session, { updatedAt: serverTimestamp() }, { merge: true });
+  await run();
+  d = await read();
+  assert.equal(d.source_received_at, (await getDocFromServer(session)).data().updatedAt.toDate().toISOString());
+  const anchor = await getDocsFromServer(query(collection(db, 'users', uid, 'derived'),
+    orderBy(documentId()), startAt('2026-11-25'), endAt('2026-12-24')));
+  assert.equal(anchor.docs.length, 2);
+  // 24th exists as a session and may have been refreshed by refreshDependentDays.
+  assert.equal(anchor.docs.at(-1).id, '2026-12-24');
+  const anchoredBefore = await getDocsFromServer(query(collection(db, 'users', uid, 'derived'),
+    orderBy(documentId()), startAt('2026-11-23'), endAt('2026-12-22')));
+  assert.equal(anchoredBefore.empty, true); // no derived doc before 23rd.
+  console.log('PASS exact 30-day history, dependency refresh, server receipt rules and bounded owner query');
 
   // Duplicate refresh may change computed_at, but must not write the source
   // document again (and thereby trigger an infinite loop).

@@ -2,11 +2,11 @@
  * Atomic read-model refresh. Trigger snapshots may arrive late, duplicated or
  * out of order: only the current transaction snapshot supplies metric inputs.
  * The old date-only cache could silently replace current history/config with
- * stale/incomplete values; this bounded transaction reads the seven exact
+ * stale/incomplete values; this bounded transaction reads the 29 exact
  * previous calendar days instead.
  */
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
-import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue, FieldPath, Timestamp } from 'firebase-admin/firestore';
 import { isDeepStrictEqual } from 'node:util';
 import { resolveProtocolBreakEvents } from '@cognitrack/shared';
 import type { SessionDocument, UserConfig } from '@cognitrack/shared';
@@ -40,7 +40,7 @@ export async function recomputeDerivedDay(
   const sessionRef = sessions.doc(date);
   const derivedRef = user.collection('derived').doc(date);
   const configRef = user.collection('config').doc('preferences');
-  const historyRefs = Array.from({ length: 7 }, (_, i) => sessions.doc(previousDate(date, i + 1)));
+  const historyRefs = Array.from({ length: 29 }, (_, i) => sessions.doc(previousDate(date, i + 1)));
 
   await db.runTransaction(async tx => {
     const current = await tx.get(sessionRef);
@@ -49,7 +49,7 @@ export async function recomputeDerivedDay(
     if (raw.date !== date) return;
     const [configSnap, ...history] = await tx.getAll(configRef, ...historyRefs);
     const config = { ...defaultConfig(uid), ...configSnap?.data() } as UserConfig;
-    const last7 = history.flatMap(snap => {
+    const priorDays = history.flatMap(snap => {
       const row = snap.data() as SessionDocument | undefined;
       return row?.date === snap.id ? [row] : [];
     });
@@ -85,7 +85,10 @@ export async function recomputeDerivedDay(
 
     // One transaction writes both the summary and derived data. A concurrent
     // source/config/history change causes Firestore to retry from fresh reads.
-    const derived = computeDerivedDayMetrics(raw, last7, config);
+    // updatedAt is written using a server timestamp by the agent writers.
+    // Never use a device-provided lastUpdated or the read-model's own write time.
+    const receipt = persisted.updatedAt instanceof Timestamp ? persisted.updatedAt.toDate().toISOString() : null;
+    const derived = computeDerivedDayMetrics(raw, priorDays, config, receipt);
     tx.set(derivedRef, {
       ...derived,
       source_revision: current.updateTime!,
@@ -94,14 +97,61 @@ export async function recomputeDerivedDay(
   });
 }
 
+const sourceKeys = ['phoneMetrics', 'phoneMetricsByDevice', 'desktopSessions',
+  'protocolBreakEvents', 'carryover_debt_pts', 'carryover_residue', 'updatedAt'] as const;
+
+export function sourceInputsChanged(before: SessionDocument | undefined, after: SessionDocument | undefined): boolean {
+  if (!before || !after) return true;
+  return sourceKeys.some(key => !isDeepStrictEqual(
+    (before as unknown as Record<string, unknown>)[key],
+    (after as unknown as Record<string, unknown>)[key]));
+}
+
+/** Only existing later sessions in the 29-day dependent window are rebuilt.
+ * Normal same-day uploads do not fan out into uncreated future documents. */
+export async function refreshDependentDays(db: FirebaseFirestore.Firestore, uid: string, date: string): Promise<void> {
+  if (!validDate(date)) return;
+  const sessions = db.collection('users').doc(uid).collection('sessions');
+  const later = await sessions.orderBy(FieldPath.documentId()).startAfter(date)
+    .endAt(previousDate(date, -29)).get();
+  for (const row of later.docs) await recomputeDerivedDay(db, uid, row.id);
+}
+
 export const mergeAgentData = onDocumentWritten(
   { document: 'users/{uid}/sessions/{date}', region: 'us-central1', retry: true },
   async event => {
-    if (!event.data?.after.exists) return;
-    await recomputeDerivedDay(
-      getFirestore(), event.params.uid, event.params.date,
-      event.data.before.data() as SessionDocument | undefined,
-      event.data.after.data() as SessionDocument | undefined,
-    );
+    const before = event.data?.before.data() as SessionDocument | undefined;
+    const after = event.data?.after.data() as SessionDocument | undefined;
+    if (!sourceInputsChanged(before, after)) return; // server-only follow-up
+    const db = getFirestore();
+    if (after) await recomputeDerivedDay(db, event.params.uid, event.params.date, before, after);
+    else if (validDate(event.params.date)) {
+      // Only remove a derived document if its source is still absent.
+      const user = db.collection('users').doc(event.params.uid);
+      await db.runTransaction(async tx => {
+        if (!(await tx.get(user.collection('sessions').doc(event.params.date))).exists) {
+          tx.delete(user.collection('derived').doc(event.params.date));
+        }
+      });
+    }
+    await refreshDependentDays(db, event.params.uid, event.params.date);
+  },
+);
+
+/** Settings are inputs for every existing day in the latest reporting window. */
+export const refreshDerivedOnPreferences = onDocumentWritten(
+  { document: 'users/{uid}/config/preferences', region: 'us-central1', retry: true },
+  async event => {
+    const keys = ['cognitive_debt_critical_threshold', 'switch_baseline', 'switch_critical_threshold', 'sleep_target_hours'];
+    const before = event.data?.before.data(), after = event.data?.after.data();
+    if (!keys.some(k => !isDeepStrictEqual(before?.[k], after?.[k]))) return;
+    const db = getFirestore();
+    // UTC date plus one day covers users east of UTC. No unbounded scan
+    // and no descending document-key scan (unsupported in some emulators).
+    const utcDate = new Date(event.time).toISOString().slice(0, 10);
+    const latest = await db.collection('users').doc(event.params.uid).collection('sessions')
+      .orderBy(FieldPath.documentId()).startAt(previousDate(utcDate, 29))
+      .endAt(previousDate(utcDate, -1)).get();
+    for (const row of latest.docs) await recomputeDerivedDay(db, event.params.uid, row.id);
   },
 );

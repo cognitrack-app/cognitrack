@@ -39,6 +39,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:all
       - run: pnpm test
+      - name: Verify the mobile read-model contract fixture
+        run: node scripts/generate-derived-fixture.cjs | diff -u scripts/fixtures/derived-day-v4b.json -
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

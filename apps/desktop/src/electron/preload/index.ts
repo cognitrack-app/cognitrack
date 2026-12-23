@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
+import type { DerivedTrayMetrics } from '@cognitrack/shared';
 import type { AuthRequest, AuthSnapshot } from '../main/accounts';
 
 /** Typed bridge; only the trusted main frame can use account-scoped handlers. */
@@ -42,6 +43,7 @@ export interface ElectronAPI {
   signIn: (request: AuthRequest) => Promise<boolean>;
   signOut: () => Promise<void>;
   syncMobileData: (token?: string, date?: string) => Promise<MobileData | null>;
+  getDerivedMetrics: (token?: string, date?: string) => Promise<DerivedTrayMetrics | null>;
 }
 
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -61,5 +63,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   signIn: (request: AuthRequest) => ipcRenderer.invoke('auth:signIn', request),
   signOut: () => ipcRenderer.invoke('auth:signOut'),
+  getDerivedMetrics: (token?: string, date?: string) => ipcRenderer.invoke('sync:pullDerivedMetrics', token, date),
   syncMobileData: (token?: string, date?: string) => ipcRenderer.invoke('sync:pullMobileData', token, date),
 } satisfies ElectronAPI);

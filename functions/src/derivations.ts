@@ -7,7 +7,7 @@
  * Called from mergeAgentData (real-time) and weeklyRollup (batch).
  * No Firestore imports here — this is pure computation.
  *
- * Version 4a.1: starts with validated source snapshots, never cached aggregates.
+ * Version 4b.1: starts with validated source snapshots, never cached aggregates.
  */
 
 import type {
@@ -34,18 +34,33 @@ function clamp(n: number, lo: number, hi: number): number {
 
 export function computeDerivedDayMetrics(
   rawToday: SessionDocument,
-  last7: SessionDocument[],
+  previousSessions: SessionDocument[],
   config: UserConfig,
+  sourceReceivedAt: string | null = null,
 ): DerivedDayMetrics {
   const summary = summarizeDay(rawToday);
   const { session: today, p, desktops, sources, hourlyZone, hourlyLoad: combinedHourlyLoad,
     hourlySwitches: combinedVelocityHourly, phoneHourly, desktopHourly } = summary;
   // Never substitute a later day or a seventh available row for a calendar day.
-  const history = Array.from({ length: 7 }, (_, i) => {
-    const raw = last7.find(s => s.date === previousDate(today.date, i + 1));
+  const allHistory = Array.from({ length: 29 }, (_, i) => {
+    const raw = previousSessions.find(s => s.date === previousDate(today.date, i + 1));
     return raw ? summarizeDay(raw) : null;
   });
-  const comparable = history.filter((s): s is NonNullable<typeof s> => !!s && s.sources.length > 0);
+  const history = allHistory.slice(0, 7);
+  const observed = history.filter((s): s is NonNullable<typeof s> => !!s && s.sources.length > 0);
+  // A changed installation set or timezone is not like-for-like history.
+  const signature = (s: typeof summary) => JSON.stringify(s.sources.map(d =>
+    [d.platform, d.deviceId, d.timezone]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+  const sameSources = (s: typeof summary | null | undefined): s is typeof summary =>
+    !!s && sources.length > 0 && signature(s) === signature(summary);
+  const comparable = observed.filter(sameSources);
+  const samePhone = (s: typeof summary | null | undefined) => !!p && !!s?.p &&
+    p.deviceId === s.p.deviceId && p.platform === s.p.platform && p.timezone === s.p.timezone;
+  const historyDaily = [
+    ...allHistory.map((h, i) => ({ date: previousDate(today.date, i + 1),
+      load_pct: h?.sources.length ? h.combinedLoad : null })).reverse(),
+    { date: today.date, load_pct: sources.length ? summary.combinedLoad : null },
+  ];
   const combinedSwitchesTotal = summary.phoneSwitches + summary.desktopSwitches;
   const combinedSwitchVelocityPeak = summary.peakVelocity;
   const combinedVelocityPeakPerHour = combinedSwitchVelocityPeak * 60;
@@ -82,7 +97,7 @@ export function computeDerivedDayMetrics(
   if (peakHour !== null) while (history6h.length < 6) history6h.unshift(0);
 
   const sameLastWeek = history[6];
-  const sameLastWeekDebt = sameLastWeek && sameLastWeek.sources.length > 0 ? sameLastWeek.combinedLoad : null;
+  const sameLastWeekDebt = sameSources(sameLastWeek) ? sameLastWeek.combinedLoad : null;
   const wowDebt = sources.length && sameLastWeekDebt ? Math.round((debtScore - sameLastWeekDebt) / sameLastWeekDebt * 100) : 0;
 
   // ── Context Switch Breaches ────────────────────────────────────────────────
@@ -102,12 +117,12 @@ export function computeDerivedDayMetrics(
 
   // ── Screen Time ────────────────────────────────────────────────────────────
   const screenTimeHours = p?.totalScreenTime ?? 0;
-  const yesterdayST = history[0]?.p?.totalScreenTime;
+  const yesterdayST = samePhone(history[0]) ? history[0]?.p?.totalScreenTime : undefined;
   const stPctChange = p && yesterdayST ? Math.round((screenTimeHours - yesterdayST) / yesterdayST * 100) : 0;
 
   // ── Device Pickups ─────────────────────────────────────────────────────────
   const pickups = p?.totalPickups ?? 0;
-  const last7Pickups = comparable.flatMap(s => s.p ? [s.p.totalPickups] : []);
+  const last7Pickups = observed.flatMap(s => samePhone(s) && s.p ? [s.p.totalPickups] : []);
   const avgPickups = avgArr(last7Pickups);
   const pickupsVsAvg = !p || !last7Pickups.length ? 'Unavailable'
     : pickups < avgPickups * 0.8 ? 'Below avg'
@@ -232,7 +247,7 @@ export function computeDerivedDayMetrics(
 
   const yesterday = history[0];
   const previousCarryover = yesterday?.session.carryover_debt_pts;
-  const netPtsDelta = yesterday && yesterday.sources.length && sources.length
+  const netPtsDelta = sameSources(yesterday)
     ? debtPointsWithCarryover - yesterday.debtPoints - (Number.isFinite(previousCarryover) ? Math.max(0, previousCarryover!) : 0) : 0;
 
   // Firestore rejects nested arrays. Date-labelled rows are maps, with null
@@ -268,18 +283,13 @@ export function computeDerivedDayMetrics(
   const cognitive_load_index_daily: number[] = combinedHourlyLoad;
 
   // ── Monthly Load Index (legacy 30-slot shape) ────────────────────────────
-  // Only the exact prior seven days are read here. The other slots are legacy
-  // placeholders; source_coverage.history_observed_dates identifies real data.
-  const cognitive_load_index_monthly: number[] = [
-    ...Array(22).fill(0),
-    ...history.map(h => h?.combinedLoad ?? 0).reverse(),
-    debtScore,
-  ];
+  // Legacy numeric array; use history_daily to distinguish absent dates from zero.
+  const cognitive_load_index_monthly = historyDaily.map(h => h.load_pct ?? 0);
 
   // ── Data Completeness ──────────────────────────────────────────────────────
   // Always divide by 7 (not last7.length) - new users on Day 2 should
   // show 14% completeness, not a misleading 100%.
-  const sessionsWithRealData = comparable.length;
+  const sessionsWithRealData = observed.length;
   const data_completeness_pct = Math.round((sessionsWithRealData / 7) * 100);
 
   // ── Sanctuary Active Tier ─────────────────────────────────────────────────
@@ -294,15 +304,16 @@ export function computeDerivedDayMetrics(
   const wowWeekly = wowDebt;
 
   // ── Data Sync Status ───────────────────────────────────────────────────────
-  const timestamps = sources.map(s => typeof s.lastUpdated === 'string' ? Date.parse(s.lastUpdated) : NaN).filter(Number.isFinite);
-  const lastSyncedAt = timestamps.length ? new Date(Math.max(...timestamps)).toISOString() : '';
+  const lastSyncedAt = sourceReceivedAt && Number.isFinite(Date.parse(sourceReceivedAt)) ? sourceReceivedAt : '';
   const minutesSinceSync = lastSyncedAt ? (Date.now() - Date.parse(lastSyncedAt)) / 60_000 : Infinity;
   const syncStatus = minutesSinceSync >= 0 && minutesSinceSync < 5 ? 'LIVE'
     : minutesSinceSync >= 0 && minutesSinceSync < 30 ? 'DELAYED' : 'OFFLINE';
 
   return {
     date: today.date,
-    formula_version: '4a.1',
+    formula_version: '4b.1',
+    history_daily: historyDaily,
+    source_received_at: lastSyncedAt || null,
     source_coverage: {
       phone_device_id: p?.deviceId ?? null,
       desktop_device_ids: desktops.map(d => d.deviceId),
@@ -310,10 +321,12 @@ export function computeDerivedDayMetrics(
       hourly_timezone: hourlyZone,
       hourly_switches_complete: combinedVelocityHourly.length === 24,
       phone_active_hours: summary.phoneActiveHours,
+      phone_switches: p ? summary.phoneSwitches : null,
+      desktop_switches: desktops.length ? summary.desktopSwitches : null,
       desktop_active_device_hours: summary.desktopActiveHours,
       observed_device_hours: summary.observedDeviceHours,
       focus_device_minutes: totalFocusMin,
-      history_observed_dates: comparable.map(s => s.session.date),
+      history_observed_dates: observed.map(s => s.session.date),
       observed_source_count: sources.length,
       recorded_break_events_present: allBreaks.length > 0,
       sleep_measured: false,
@@ -322,6 +335,8 @@ export function computeDerivedDayMetrics(
       same_weekday_comparable: sources.length > 0 && sameLastWeekDebt !== null && sameLastWeekDebt > 0,
       phone_yesterday_comparable: !!p && !!yesterdayST,
       focus_history_comparable: sources.length > 0 && avgLast7DaysFocus > 0,
+      debt_yesterday_comparable: sameSources(yesterday),
+      residue_history_comparable: comparable.length > 0,
     },
 
     cognitive_debt_score_pct: debtScore,

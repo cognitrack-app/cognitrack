@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase-admin/app';
 initializeApp();
 
-export { mergeAgentData }         from './merge';
+export { mergeAgentData, refreshDerivedOnPreferences }         from './merge';
 export { cleanupOldSessions }      from './cleanup';
 export { registerDevice }          from './registerDevice';
 export { weeklyRollup }            from './weeklyRollup';

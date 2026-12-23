@@ -6,6 +6,7 @@ import {
   where,
   orderBy,
   getDoc,
+  getDocFromServer,
   getDocs,
   onSnapshot,
   serverTimestamp,
@@ -218,4 +219,10 @@ export async function readDesktopSession(
   }
 
   return payload;
+}
+
+/** Server-only read: do not substitute a stale cached document or raw phone metrics. */
+export async function fetchDerivedByDate(userId: string, date: string): Promise<unknown | null> {
+  const snap = await getDocFromServer(doc(db, 'users', userId, 'derived', date));
+  return snap.exists() ? snap.data() : null;
 }

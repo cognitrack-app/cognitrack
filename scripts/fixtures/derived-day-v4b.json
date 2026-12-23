@@ -1,0 +1,560 @@
+{
+  "date": "2026-12-23",
+  "formula_version": "4b.1",
+  "history_daily": [
+    {
+      "date": "2026-11-24",
+      "load_pct": null
+    },
+    {
+      "date": "2026-11-25",
+      "load_pct": null
+    },
+    {
+      "date": "2026-11-26",
+      "load_pct": null
+    },
+    {
+      "date": "2026-11-27",
+      "load_pct": null
+    },
+    {
+      "date": "2026-11-28",
+      "load_pct": null
+    },
+    {
+      "date": "2026-11-29",
+      "load_pct": null
+    },
+    {
+      "date": "2026-11-30",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-01",
+      "load_pct": 39
+    },
+    {
+      "date": "2026-12-02",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-03",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-04",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-05",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-06",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-07",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-08",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-09",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-10",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-11",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-12",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-13",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-14",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-15",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-16",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-17",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-18",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-19",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-20",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-21",
+      "load_pct": 0
+    },
+    {
+      "date": "2026-12-22",
+      "load_pct": null
+    },
+    {
+      "date": "2026-12-23",
+      "load_pct": 58
+    }
+  ],
+  "source_received_at": "2026-12-23T09:05:00.000Z",
+  "source_coverage": {
+    "phone_device_id": "phone-A",
+    "desktop_device_ids": [
+      "mac-A"
+    ],
+    "skipped_desktop_ids": [],
+    "hourly_timezone": "Europe/Copenhagen",
+    "hourly_switches_complete": true,
+    "phone_active_hours": 1,
+    "phone_switches": 3,
+    "desktop_switches": 10,
+    "desktop_active_device_hours": 1,
+    "observed_device_hours": 2,
+    "focus_device_minutes": 84,
+    "history_observed_dates": [
+      "2026-12-21"
+    ],
+    "observed_source_count": 2,
+    "recorded_break_events_present": false,
+    "sleep_measured": false,
+    "simultaneous_use_measured": false,
+    "high_load_overlap_available": true,
+    "same_weekday_comparable": false,
+    "phone_yesterday_comparable": false,
+    "focus_history_comparable": true,
+    "debt_yesterday_comparable": false,
+    "residue_history_comparable": true
+  },
+  "cognitive_debt_score_pct": 58,
+  "cognitive_debt_points_absolute": 29,
+  "cognitive_debt_severity": "MEDIUM",
+  "cognitive_debt_history_6h": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    58
+  ],
+  "cognitive_debt_wow_change_pct": 0,
+  "cognitive_debt_critical_threshold": 70,
+  "context_switches_count_today": 13,
+  "context_switches_velocity_hourly": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    13,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "context_switches_breaches": [
+    {
+      "hour": 0,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 1,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 2,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 3,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 4,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 5,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 6,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 7,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 8,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 9,
+      "velocity": 13,
+      "is_breach": false
+    },
+    {
+      "hour": 10,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 11,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 12,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 13,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 14,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 15,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 16,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 17,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 18,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 19,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 20,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 21,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 22,
+      "velocity": 0,
+      "is_breach": false
+    },
+    {
+      "hour": 23,
+      "velocity": 0,
+      "is_breach": false
+    }
+  ],
+  "context_switches_breach_count": 0,
+  "context_switches_volatility_level": "HIGH_VOLATILITY",
+  "context_switches_baseline": 40,
+  "context_switches_critical_threshold": 80,
+  "screen_time_hours_today": 1,
+  "screen_time_pct_change_vs_yesterday": 0,
+  "screen_time_category_breakdown": {
+    "productive": 40,
+    "tools": 10,
+    "entertainment": 20,
+    "social": 20,
+    "passiveWaste": 10
+  },
+  "device_pickups_count_today": 1,
+  "device_pickups_vs_avg_label": "Average",
+  "attention_residue_level": "LOW",
+  "attention_residue_score_pct": 10,
+  "attention_residue_trend_7d": [
+    10
+  ],
+  "attention_residue_baseline_delta": 0,
+  "working_memory_strain_pct": 20,
+  "working_memory_decay_level": "NORMAL",
+  "working_memory_neural_noise_index": 20,
+  "focus_blocks_duration_minutes_today": 84,
+  "focus_blocks_pct_change_vs_last_week": 0,
+  "stress_peak_hour": 9,
+  "stress_peak_vs_avg_label": "Unavailable",
+  "recovery_duration_minutes_today": 0,
+  "recovery_verified_break_minutes": 0,
+  "recovery_coefficient_by_period": {
+    "morning": 90,
+    "noon": 100,
+    "afternoon": 100,
+    "evening": 100
+  },
+  "recovery_vs_last_month_label": "Stable vs last wk.",
+  "break_events": [],
+  "debt_arc_hourly_points": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2
+  ],
+  "debt_arc_annotations": [
+    {
+      "hour": 9,
+      "type": "DUAL_DEVICE_OVERLAP",
+      "label": "High load on both devices"
+    }
+  ],
+  "debt_arc_net_pts_delta": 0,
+  "heatmap_weekly": [
+    {
+      "date": "2026-12-16",
+      "hourly_load": null
+    },
+    {
+      "date": "2026-12-17",
+      "hourly_load": null
+    },
+    {
+      "date": "2026-12-18",
+      "hourly_load": null
+    },
+    {
+      "date": "2026-12-19",
+      "hourly_load": null
+    },
+    {
+      "date": "2026-12-20",
+      "hourly_load": null
+    },
+    {
+      "date": "2026-12-21",
+      "hourly_load": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "date": "2026-12-22",
+      "hourly_load": null
+    }
+  ],
+  "recovery_radar": {
+    "sleep": 0,
+    "focus": 0.35,
+    "wm_strain": 0.8,
+    "recovery": 0,
+    "circadian": 0.58
+  },
+  "readiness_projected_baseline_pct": 18,
+  "readiness_projected_sleep_hours": 7.5,
+  "readiness_uncleared_debt_pts": 29,
+  "readiness_circadian_alignment": "MODERATE",
+  "readiness_recommendation_text": "Model estimate based on available device activity and recorded breaks; sleep is not measured.",
+  "cognitive_load_index_weekly": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    58
+  ],
+  "cognitive_load_index_daily": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    58,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "cognitive_load_index_monthly": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    39,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    58
+  ],
+  "cognitive_load_index_wow_change_pct": 0,
+  "data_sync_last_synced_at": "2026-12-23T09:05:00.000Z",
+  "data_sync_status": "OFFLINE",
+  "data_completeness_pct": 14,
+  "sanctuary_active_tier": 1,
+  "combined_load": 58,
+  "dual_fragmentation": 1,
+  "phone_interrupts_during_work": 1,
+  "combined_switches_total": 13,
+  "combined_switch_velocity_peak": 2,
+  "combined_hourly_load": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    58,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "computed_at": "2026-12-23T09:05:00.000Z"
+}
