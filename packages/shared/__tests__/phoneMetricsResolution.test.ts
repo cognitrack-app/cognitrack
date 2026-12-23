@@ -1,0 +1,146 @@
+/**
+ * Phase 3D.5 — resolvePhoneMetrics / withResolvedPhoneMetrics tests.
+ *
+ * Contract under test:
+ *   - exactly ONE payload is selected per session (never summed → no
+ *     double counting during migration)
+ *   - newest valid lastUpdated wins across the legacy mirror and the
+ *     per-device map
+ *   - ties keep the LEGACY mirror (logProtocolSession injects protocol
+ *     break events into phoneMetrics.break_events)
+ *   - malformed entries are ignored, never fatal
+ */
+
+import {
+  resolvePhoneMetrics,
+  withResolvedPhoneMetrics,
+} from '../src/phoneMetricsResolution';
+import type { SessionDocument, StoredPhoneSyncPayload } from '../src/types';
+
+function makePayload(lastUpdated: string | undefined, marker: string) {
+  return {
+    deviceId: `device-${marker}`,
+    platform: 'android',
+    lastUpdated,
+    // Minimal shape — the resolver only reads lastUpdated.
+    totalSwitches: marker.length,
+  } as unknown as StoredPhoneSyncPayload;
+}
+
+function session(partial: Partial<SessionDocument>): SessionDocument {
+  return { date: '2026-12-23', ...partial };
+}
+
+describe('resolvePhoneMetrics', () => {
+  test('returns undefined when the session carries no phone data', () => {
+    expect(resolvePhoneMetrics(session({}))).toBeUndefined();
+    expect(resolvePhoneMetrics(undefined)).toBeUndefined();
+    expect(resolvePhoneMetrics(null)).toBeUndefined();
+  });
+
+  test('legacy-only documents (pre-migration) resolve to the mirror', () => {
+    const legacy = makePayload('2026-12-23T10:00:00Z', 'legacy');
+    const s = session({ phoneMetrics: legacy });
+    expect(resolvePhoneMetrics(s)).toBe(legacy);
+  });
+
+  test('map-only documents resolve to the newest entry', () => {
+    const older = makePayload('2026-12-23T08:00:00Z', 'old');
+    const newer = makePayload('2026-12-23T09:00:00Z', 'new');
+    const s = session({
+      phoneMetricsByDevice: { dev1: older, dev2: newer },
+    });
+    expect(resolvePhoneMetrics(s)).toBe(newer);
+  });
+
+  test('ties keep the legacy mirror (preserves protocol-injected break_events)', () => {
+    const legacy = makePayload('2026-12-23T10:00:00Z', 'same');
+    const mapped = makePayload('2026-12-23T10:00:00Z', 'same');
+    const s = session({
+      phoneMetrics: legacy,
+      phoneMetricsByDevice: { dev1: mapped },
+    });
+    expect(resolvePhoneMetrics(s)).toBe(legacy);
+  });
+
+  test('newer legacy mirror beats an older map entry (stale-device case)', () => {
+    const legacy = makePayload('2026-12-23T12:00:00Z', 'fresh-legacy');
+    const stale = makePayload('2026-12-23T06:00:00Z', 'stale-map');
+    const s = session({
+      phoneMetrics: legacy,
+      phoneMetricsByDevice: { dev1: stale },
+    });
+    expect(resolvePhoneMetrics(s)).toBe(legacy);
+  });
+
+  test('newer map entry beats an older legacy mirror', () => {
+    const legacy = makePayload('2026-12-23T06:00:00Z', 'old-legacy');
+    const fresh = makePayload('2026-12-23T12:00:00Z', 'fresh-map');
+    const s = session({
+      phoneMetrics: legacy,
+      phoneMetricsByDevice: { dev1: fresh },
+    });
+    expect(resolvePhoneMetrics(s)).toBe(fresh);
+  });
+
+  test('invalid or missing lastUpdated is treated as oldest, never fatal', () => {
+    const bogus = makePayload('not-a-timestamp', 'bogus');
+    const valid = makePayload('2026-12-23T01:00:00Z', 'valid');
+    const missing = makePayload(undefined, 'missing');
+    const s = session({
+      phoneMetrics: bogus,
+      phoneMetricsByDevice: { dev1: valid, dev2: missing },
+    });
+    expect(resolvePhoneMetrics(s)).toBe(valid);
+  });
+
+  test('malformed map entries are ignored', () => {
+    const good = makePayload('2026-12-23T09:00:00Z', 'good');
+    const s = session({
+      phoneMetricsByDevice: {
+        dev1: null as unknown as StoredPhoneSyncPayload,
+        dev2: [] as unknown as StoredPhoneSyncPayload,
+        dev3: good,
+      } as Record<string, StoredPhoneSyncPayload>,
+    });
+    expect(resolvePhoneMetrics(s)).toBe(good);
+  });
+
+  test('empty map with no legacy → undefined', () => {
+    expect(
+      resolvePhoneMetrics(session({ phoneMetricsByDevice: {} })),
+    ).toBeUndefined();
+  });
+});
+
+describe('withResolvedPhoneMetrics', () => {
+  test('shallow-copies the session, replacing only phoneMetrics', () => {
+    const legacy = makePayload('2026-12-23T06:00:00Z', 'old');
+    const fresh = makePayload('2026-12-23T12:00:00Z', 'new');
+    const original = session({
+      phoneMetrics: legacy,
+      phoneMetricsByDevice: { dev1: fresh },
+      combinedLoad: 42,
+      dualFragmentation: 3,
+    });
+
+    const resolved = withResolvedPhoneMetrics(original);
+
+    expect(resolved).not.toBe(original); // new object
+    expect(resolved.phoneMetrics).toBe(fresh); // replaced with winner
+    // Everything else passes through untouched.
+    expect(resolved.combinedLoad).toBe(42);
+    expect(resolved.dualFragmentation).toBe(3);
+    expect(resolved.phoneMetricsByDevice).toEqual(original.phoneMetricsByDevice);
+    expect(resolved.date).toBe(original.date);
+    // Original document is never mutated.
+    expect(original.phoneMetrics).toBe(legacy);
+  });
+
+  test('session without phone data resolves to phoneMetrics: undefined', () => {
+    const original = session({ combinedLoad: 7 });
+    const resolved = withResolvedPhoneMetrics(original);
+    expect(resolved.phoneMetrics).toBeUndefined();
+    expect(resolved.combinedLoad).toBe(7);
+  });
+});

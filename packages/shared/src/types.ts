@@ -147,7 +147,21 @@ export interface SwitchBreach {
 // Uses Stored types which include server-added fields (userId, updatedAt)
 export interface SessionDocument {
   date: string;
+  /**
+   * Legacy single-phone summary field. Kept for backward compatibility:
+   * documents written before the Phase 3D.5 migration carry data here only,
+   * and current mobile clients still mirror their payload into it.
+   * New code should read phone metrics via resolvePhoneMetrics().
+   */
   phoneMetrics?: StoredPhoneSyncPayload;
+  /**
+   * Phase 3D.5: per-installation phone summaries, keyed by device/installation
+   * ID. Each mobile install merges into its own key, so two phones on one
+   * account no longer overwrite each other's daily summary. Readers should
+   * prefer the newest entry here (by lastUpdated) over the legacy mirror;
+   * see resolvePhoneMetrics().
+   */
+  phoneMetricsByDevice?: Record<string, StoredPhoneSyncPayload>;
   desktopSessions?: Record<string, StoredDesktopSyncPayload>;
   // ENG-06: Separate switch counts (not summed)
   phoneTotalSwitches?: number;
