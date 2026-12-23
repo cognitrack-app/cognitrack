@@ -1,0 +1,251 @@
+{
+  "cases": [
+    {
+      "name": "exact overlap without false handoff",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 10, "state": "inactive"}, {"startMs": 10, "endMs": 40, "state": "active"}, {"startMs": 40, "endMs": 100, "state": "inactive"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 30, "state": "inactive"}, {"startMs": 30, "endMs": 70, "state": "active"}, {"startMs": 70, "endMs": 100, "state": "inactive"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}], "observed": {"deviceTimeMs": {"lower": 70, "upper": 70}, "uniqueActiveTimeMs": {"lower": 60, "upper": 60}, "phoneActiveTimeMs": {"lower": 30, "upper": 30}, "desktopActiveTimeMs": {"lower": 40, "upper": 40}, "phoneDesktopOverlapMs": {"lower": 10, "upper": 10}, "handoffCandidates": 0, "phoneDesktopHandoffCandidates": 0}}
+    },
+    {
+      "name": "two phones and desktop do not multiply overlap",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "phone-B", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 10, "endMs": 40, "state": "active"}]}, {"version": 1, "deviceId": "phone-B", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 20, "endMs": 50, "state": "active"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 35, "endMs": 65, "state": "active"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 30, "certainObservedMs": 30}, {"deviceId": "phone-B", "status": "aligned", "observedMs": 30, "certainObservedMs": 30}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 30, "certainObservedMs": 30}], "observed": {"deviceTimeMs": {"lower": 90, "upper": 90}, "uniqueActiveTimeMs": {"lower": 55, "upper": 55}, "phoneActiveTimeMs": {"lower": 40, "upper": 40}, "desktopActiveTimeMs": {"lower": 30, "upper": 30}, "phoneDesktopOverlapMs": {"lower": 15, "upper": 15}, "handoffCandidates": 0, "phoneDesktopHandoffCandidates": 0}}
+    },
+    {
+      "name": "uncertainty produces conservative lower and upper bounds",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 2, "spans": [{"startMs": 10, "endMs": 40, "state": "active"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 2, "spans": [{"startMs": 30, "endMs": 70, "state": "active"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 30, "certainObservedMs": 26}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 40, "certainObservedMs": 36}], "observed": {"deviceTimeMs": {"lower": 62, "upper": 78}, "uniqueActiveTimeMs": {"lower": 56, "upper": 64}, "phoneActiveTimeMs": {"lower": 26, "upper": 34}, "desktopActiveTimeMs": {"lower": 36, "upper": 44}, "phoneDesktopOverlapMs": {"lower": 6, "upper": 14}, "handoffCandidates": 0, "phoneDesktopHandoffCandidates": 0}}
+    },
+    {
+      "name": "ordered observed handoff despite bounded clock uncertainty",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 1, "spans": [{"startMs": 0, "endMs": 30, "state": "active"}, {"startMs": 30, "endMs": 100, "state": "inactive"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 1, "spans": [{"startMs": 0, "endMs": 35, "state": "inactive"}, {"startMs": 35, "endMs": 100, "state": "active"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 96}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 96}], "observed": {"deviceTimeMs": {"lower": 91, "upper": 97}, "uniqueActiveTimeMs": {"lower": 91, "upper": 97}, "phoneActiveTimeMs": {"lower": 28, "upper": 31}, "desktopActiveTimeMs": {"lower": 63, "upper": 66}, "phoneDesktopOverlapMs": {"lower": 0, "upper": 0}, "handoffCandidates": 1, "phoneDesktopHandoffCandidates": 1}}
+    },
+    {
+      "name": "unknown gaps are not handoffs",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 30, "state": "active"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 35, "endMs": 100, "state": "active"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 30, "certainObservedMs": 30}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 65, "certainObservedMs": 65}], "observed": {"deviceTimeMs": {"lower": 95, "upper": 95}, "uniqueActiveTimeMs": {"lower": 95, "upper": 95}, "phoneActiveTimeMs": {"lower": 30, "upper": 30}, "desktopActiveTimeMs": {"lower": 65, "upper": 65}, "phoneDesktopOverlapMs": {"lower": 0, "upper": 0}, "handoffCandidates": 0, "phoneDesktopHandoffCandidates": 0}}
+    },
+    {
+      "name": "third device with uncertain coverage prevents handoff",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}, {"deviceId": "phone-B", "deviceType": "phone"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 30, "state": "active"}, {"startMs": 30, "endMs": 100, "state": "inactive"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 35, "state": "inactive"}, {"startMs": 35, "endMs": 100, "state": "active"}]}, {"version": 1, "deviceId": "phone-B", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 10, "state": "inactive"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}, {"deviceId": "phone-B", "status": "aligned", "observedMs": 10, "certainObservedMs": 10}], "observed": {"deviceTimeMs": {"lower": 95, "upper": 95}, "uniqueActiveTimeMs": {"lower": 95, "upper": 95}, "phoneActiveTimeMs": {"lower": 30, "upper": 30}, "desktopActiveTimeMs": {"lower": 65, "upper": 65}, "phoneDesktopOverlapMs": {"lower": 0, "upper": 0}, "handoffCandidates": 0, "phoneDesktopHandoffCandidates": 0}}
+    },
+    {
+      "name": "unknown clock makes cross-device result unavailable",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": null, "spans": [{"startMs": 0, "endMs": 30, "state": "active"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 35, "endMs": 100, "state": "active"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "unaligned", "observedMs": 30, "certainObservedMs": null}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 65, "certainObservedMs": 65}], "observed": null}
+    },
+    {
+      "name": "missing expected device is not observed zero",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 100, "state": "inactive"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}, {"deviceId": "desktop-A", "status": "missing", "observedMs": null, "certainObservedMs": null}], "observed": null}
+    },
+    {
+      "name": "empty snapshot does not prove inactivity",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": []}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 100, "state": "inactive"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "no-observations", "observedMs": 0, "certainObservedMs": 0}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}], "observed": null}
+    },
+    {
+      "name": "fully observed inactivity is measured zero",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 100, "state": "inactive"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 100, "state": "inactive"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}], "observed": {"deviceTimeMs": {"lower": 0, "upper": 0}, "uniqueActiveTimeMs": {"lower": 0, "upper": 0}, "phoneActiveTimeMs": {"lower": 0, "upper": 0}, "desktopActiveTimeMs": {"lower": 0, "upper": 0}, "phoneDesktopOverlapMs": {"lower": 0, "upper": 0}, "handoffCandidates": 0, "phoneDesktopHandoffCandidates": 0}}
+    },
+    {
+      "name": "single device cannot establish phone-desktop overlap",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 20, "endMs": 40, "state": "active"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 20, "certainObservedMs": 20}], "observed": {"deviceTimeMs": {"lower": 20, "upper": 20}, "uniqueActiveTimeMs": {"lower": 20, "upper": 20}, "phoneActiveTimeMs": {"lower": 20, "upper": 20}, "desktopActiveTimeMs": null, "phoneDesktopOverlapMs": null, "handoffCandidates": 0, "phoneDesktopHandoffCandidates": 0}}
+    },
+    {
+      "name": "late stale replay and duplicate spans do not double count",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 100, "state": "active"}]}, {"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 2, "clockUncertaintyMs": 0, "spans": [{"startMs": 10, "endMs": 30, "state": "active"}, {"startMs": 20, "endMs": 40, "state": "active"}, {"startMs": 10, "endMs": 30, "state": "active"}]}, {"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 2, "clockUncertaintyMs": 0, "spans": [{"startMs": 10, "endMs": 40, "state": "active"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 30, "endMs": 50, "state": "active"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 30, "certainObservedMs": 30}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 20, "certainObservedMs": 20}], "observed": {"deviceTimeMs": {"lower": 50, "upper": 50}, "uniqueActiveTimeMs": {"lower": 40, "upper": 40}, "phoneActiveTimeMs": {"lower": 30, "upper": 30}, "desktopActiveTimeMs": {"lower": 20, "upper": 20}, "phoneDesktopOverlapMs": {"lower": 10, "upper": 10}, "handoffCandidates": 0, "phoneDesktopHandoffCandidates": 0}}
+    },
+    {
+      "name": "uncertainty makes order ambiguous",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 4, "spans": [{"startMs": 0, "endMs": 30, "state": "active"}, {"startMs": 30, "endMs": 100, "state": "inactive"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 4, "spans": [{"startMs": 0, "endMs": 35, "state": "inactive"}, {"startMs": 35, "endMs": 100, "state": "active"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 84}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 84}], "observed": {"deviceTimeMs": {"lower": 79, "upper": 103}, "uniqueActiveTimeMs": {"lower": 79, "upper": 100}, "phoneActiveTimeMs": {"lower": 22, "upper": 34}, "desktopActiveTimeMs": {"lower": 57, "upper": 69}, "phoneDesktopOverlapMs": {"lower": 0, "upper": 3}, "handoffCandidates": 0, "phoneDesktopHandoffCandidates": 0}}
+    },
+    {
+      "name": "touching half-open intervals are not overlap",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 40, "state": "active"}, {"startMs": 40, "endMs": 100, "state": "inactive"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 40, "state": "inactive"}, {"startMs": 40, "endMs": 100, "state": "active"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}], "observed": {"deviceTimeMs": {"lower": 100, "upper": 100}, "uniqueActiveTimeMs": {"lower": 100, "upper": 100}, "phoneActiveTimeMs": {"lower": 40, "upper": 40}, "desktopActiveTimeMs": {"lower": 60, "upper": 60}, "phoneDesktopOverlapMs": {"lower": 0, "upper": 0}, "handoffCandidates": 1, "phoneDesktopHandoffCandidates": 1}}
+    },
+    {
+      "name": "handoff gap exceeding threshold is not counted",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 30, "state": "active"}, {"startMs": 30, "endMs": 100, "state": "inactive"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 45, "state": "inactive"}, {"startMs": 45, "endMs": 100, "state": "active"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}], "observed": {"deviceTimeMs": {"lower": 85, "upper": 85}, "uniqueActiveTimeMs": {"lower": 85, "upper": 85}, "phoneActiveTimeMs": {"lower": 30, "upper": 30}, "desktopActiveTimeMs": {"lower": 55, "upper": 55}, "phoneDesktopOverlapMs": {"lower": 0, "upper": 0}, "handoffCandidates": 0, "phoneDesktopHandoffCandidates": 0}}
+    },
+    {
+      "name": "integral JSON numbers normalize consistently",
+      "window": {"startMs": 0.0, "endMs": 100.0},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0.0, "endMs": 100.0}, "revision": 1.0, "clockUncertaintyMs": 0.0, "spans": [{"startMs": 0.0, "endMs": 10.0, "state": "inactive"}, {"startMs": 10.0, "endMs": 40.0, "state": "active"}, {"startMs": 40.0, "endMs": 100.0, "state": "inactive"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0.0, "endMs": 100.0}, "revision": 1.0, "clockUncertaintyMs": 0.0, "spans": [{"startMs": 0.0, "endMs": 30.0, "state": "inactive"}, {"startMs": 30.0, "endMs": 70.0, "state": "active"}, {"startMs": 70.0, "endMs": 100.0, "state": "inactive"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}], "observed": {"deviceTimeMs": {"lower": 70, "upper": 70}, "uniqueActiveTimeMs": {"lower": 60, "upper": 60}, "phoneActiveTimeMs": {"lower": 30, "upper": 30}, "desktopActiveTimeMs": {"lower": 40, "upper": 40}, "phoneDesktopOverlapMs": {"lower": 10, "upper": 10}, "handoffCandidates": 0, "phoneDesktopHandoffCandidates": 0}}
+    },
+    {
+      "name": "three distinct ordered handoffs on the same pair",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 20, "state": "active"}, {"startMs": 20, "endMs": 50, "state": "inactive"}, {"startMs": 50, "endMs": 70, "state": "active"}, {"startMs": 70, "endMs": 100, "state": "inactive"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 25, "state": "inactive"}, {"startMs": 25, "endMs": 45, "state": "active"}, {"startMs": 45, "endMs": 75, "state": "inactive"}, {"startMs": 75, "endMs": 100, "state": "active"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}], "observed": {"deviceTimeMs": {"lower": 85, "upper": 85}, "uniqueActiveTimeMs": {"lower": 85, "upper": 85}, "phoneActiveTimeMs": {"lower": 40, "upper": 40}, "desktopActiveTimeMs": {"lower": 45, "upper": 45}, "phoneDesktopOverlapMs": {"lower": 0, "upper": 0}, "handoffCandidates": 3, "phoneDesktopHandoffCandidates": 3}}
+    },
+    {
+      "name": "same-type handoff is not a phone-desktop handoff",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "phone-B", "deviceType": "phone"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 40, "state": "active"}, {"startMs": 40, "endMs": 100, "state": "inactive"}]}, {"version": 1, "deviceId": "phone-B", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 40, "state": "inactive"}, {"startMs": 40, "endMs": 100, "state": "active"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}, {"deviceId": "phone-B", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}], "observed": {"deviceTimeMs": {"lower": 100, "upper": 100}, "uniqueActiveTimeMs": {"lower": 100, "upper": 100}, "phoneActiveTimeMs": {"lower": 100, "upper": 100}, "desktopActiveTimeMs": null, "phoneDesktopOverlapMs": null, "handoffCandidates": 1, "phoneDesktopHandoffCandidates": 0}}
+    },
+    {
+      "name": "third aligned inactive installation permits one handoff",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}, {"deviceId": "phone-B", "deviceType": "phone"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 30, "state": "active"}, {"startMs": 30, "endMs": 100, "state": "inactive"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 35, "state": "inactive"}, {"startMs": 35, "endMs": 100, "state": "active"}]}, {"version": 1, "deviceId": "phone-B", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 100, "state": "inactive"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}, {"deviceId": "phone-B", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}], "observed": {"deviceTimeMs": {"lower": 95, "upper": 95}, "uniqueActiveTimeMs": {"lower": 95, "upper": 95}, "phoneActiveTimeMs": {"lower": 30, "upper": 30}, "desktopActiveTimeMs": {"lower": 65, "upper": 65}, "phoneDesktopOverlapMs": {"lower": 0, "upper": 0}, "handoffCandidates": 1, "phoneDesktopHandoffCandidates": 1}}
+    },
+    {
+      "name": "three simultaneous boundaries are ambiguous",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}, {"deviceId": "phone-B", "deviceType": "phone"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 40, "state": "active"}, {"startMs": 40, "endMs": 100, "state": "inactive"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 40, "state": "inactive"}, {"startMs": 40, "endMs": 100, "state": "active"}]}, {"version": 1, "deviceId": "phone-B", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 0, "endMs": 40, "state": "inactive"}, {"startMs": 40, "endMs": 100, "state": "active"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}, {"deviceId": "phone-B", "status": "aligned", "observedMs": 100, "certainObservedMs": 100}], "observed": {"deviceTimeMs": {"lower": 160, "upper": 160}, "uniqueActiveTimeMs": {"lower": 100, "upper": 100}, "phoneActiveTimeMs": {"lower": 100, "upper": 100}, "desktopActiveTimeMs": {"lower": 60, "upper": 60}, "phoneDesktopOverlapMs": {"lower": 60, "upper": 60}, "handoffCandidates": 0, "phoneDesktopHandoffCandidates": 0}}
+    },
+    {
+      "name": "absolute 25-hour reporting window is not truncated to 24 bins",
+      "window": {"startMs": 1000000, "endMs": 91000000},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 1000000, "endMs": 91000000}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 4600000, "endMs": 8200000, "state": "active"}]}, {"version": 1, "deviceId": "desktop-A", "deviceType": "desktop", "window": {"startMs": 1000000, "endMs": 91000000}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 6400000, "endMs": 10000000, "state": "active"}]}],
+      "maxHandoffGapMs": 10,
+      "expected": {"coverage": [{"deviceId": "phone-A", "status": "aligned", "observedMs": 3600000, "certainObservedMs": 3600000}, {"deviceId": "desktop-A", "status": "aligned", "observedMs": 3600000, "certainObservedMs": 3600000}], "observed": {"deviceTimeMs": {"lower": 7200000, "upper": 7200000}, "uniqueActiveTimeMs": {"lower": 5400000, "upper": 5400000}, "phoneActiveTimeMs": {"lower": 3600000, "upper": 3600000}, "desktopActiveTimeMs": {"lower": 3600000, "upper": 3600000}, "phoneDesktopOverlapMs": {"lower": 1800000, "upper": 1800000}, "handoffCandidates": 0, "phoneDesktopHandoffCandidates": 0}}
+    }
+  ],
+  "invalid": [
+    {
+      "name": "contradictory activity and inactivity for same source",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 10, "endMs": 40, "state": "active"}, {"startMs": 30, "endMs": 50, "state": "inactive"}]}],
+      "maxHandoffGapMs": 10
+    },
+    {
+      "name": "unknown installation",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-B", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 10, "endMs": 40, "state": "active"}]}],
+      "maxHandoffGapMs": 10
+    },
+    {
+      "name": "same revision conflicting content",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 10, "endMs": 40, "state": "active"}]}, {"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 10, "endMs": 41, "state": "active"}]}],
+      "maxHandoffGapMs": 10
+    },
+    {
+      "name": "out of window span",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 90, "endMs": 101, "state": "active"}]}],
+      "maxHandoffGapMs": 10
+    },
+    {
+      "name": "zero length span",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 90, "endMs": 90, "state": "active"}]}],
+      "maxHandoffGapMs": 10
+    },
+    {
+      "name": "negative uncertainty",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": -1, "spans": [{"startMs": 10, "endMs": 40, "state": "active"}]}],
+      "maxHandoffGapMs": 10
+    },
+    {
+      "name": "duplicate expected identity",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "phone-A", "deviceType": "phone"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 10, "endMs": 40, "state": "active"}]}],
+      "maxHandoffGapMs": 10
+    },
+    {
+      "name": "accidental raw app identifiers",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 10, "endMs": 40, "state": "active", "appId": "must-not-be-allowed"}]}],
+      "maxHandoffGapMs": 10
+    },
+    {
+      "name": "device kind mismatches registry",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "desktop", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 10, "endMs": 40, "state": "active"}]}],
+      "maxHandoffGapMs": 10
+    },
+    {
+      "name": "incompatible windows",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A", "deviceType": "phone", "window": {"startMs": 0, "endMs": 99}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 10, "endMs": 40, "state": "active"}]}],
+      "maxHandoffGapMs": 10
+    },
+    {
+      "name": "unexpected characters in opaque installation identity",
+      "window": {"startMs": 0, "endMs": 100},
+      "devices": [{"deviceId": "phone-A\n", "deviceType": "phone"}, {"deviceId": "desktop-A", "deviceType": "desktop"}],
+      "snapshots": [{"version": 1, "deviceId": "phone-A\n", "deviceType": "phone", "window": {"startMs": 0, "endMs": 100}, "revision": 1, "clockUncertaintyMs": 0, "spans": [{"startMs": 10, "endMs": 40, "state": "active"}]}],
+      "maxHandoffGapMs": 10
+    }
+  ]
+}

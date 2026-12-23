@@ -17,3 +17,5 @@ export * from './metrics/categoryPct';
 export * from './metrics/overlap';
 
 export * from "./derivedReadModel";
+
+export * from "./metrics/activityTimeline";
