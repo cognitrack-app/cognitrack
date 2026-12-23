@@ -123,7 +123,7 @@ export const weeklyRollup = onSchedule(
           .collection('weeklyReports').doc(weekId)
           .set({
             ...report,
-            formula_version: '4a.1',
+            formula_version: '4b.1',
             observed_days: summaries.length,
             recovery_days: recoveryDays.length,
             hourly_switch_days: summaries.filter(s => s.hourlySwitches.length === 24).length,

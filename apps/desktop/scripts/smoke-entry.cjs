@@ -43,6 +43,7 @@ app.once('browser-window-created', (_event, win) => {
       assert.deepEqual(await win.webContents.executeJavaScript('window.electronAPI.resumeTracking()'),
         { isTracking: false });
       assert.equal(await win.webContents.executeJavaScript('window.electronAPI.syncMobileData()'), null);
+      assert.equal(await win.webContents.executeJavaScript("window.electronAPI.getDerivedMetrics()"), null);
       assert.equal(fs.existsSync(path.join(profile, 'db')), false);
       assert.equal(fs.existsSync(path.join(profile, 'accounts-v1')), false);
       const auth = await win.webContents.executeJavaScript('window.electronAPI.getAuthState()');

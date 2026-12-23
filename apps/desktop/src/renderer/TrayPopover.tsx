@@ -1,5 +1,5 @@
 import React from 'react';
-import type { MobileData } from '../electron/preload/index';
+import type { DerivedTrayMetrics } from '@cognitrack/shared';
 
 // ── Types ────────────────────────────────────────────────────────────────────────
 
@@ -22,7 +22,7 @@ interface TrayPopoverProps {
   loaded:        boolean;
   onPause:       () => void;
   onResume:      () => void;
-  mobileData:    MobileData | null;
+  derived:       DerivedTrayMetrics | null;
   mobileSyncing: boolean;
   onSyncMobile:  () => void;
 }
@@ -68,11 +68,18 @@ export function TrayPopover({
   loaded,
   onPause,
   onResume,
-  mobileData,
+  derived,
   mobileSyncing,
   onSyncMobile,
 }: TrayPopoverProps) {
-  const hasMobileData = mobileData !== null && typeof mobileData === 'object';
+  const hasData = !!derived && derived.observedSources > 0;
+  const date = new Date();
+  const today = [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
+  const current = hasData && derived?.date === today ? derived : null;
+  const receiptMs = current?.sourceReceivedAt ? Date.parse(current.sourceReceivedAt) : NaN;
+  const receiptAge = Number.isFinite(receiptMs) && receiptMs <= Date.now() ? Math.floor((Date.now() - receiptMs) / 60_000) : null;
+  const receiptLabel = receiptAge == null ? 'Server receipt unknown' : `Last server receipt ${receiptAge}m ago`;
+  const fmt = (n: number | null | undefined, suffix = '') => n == null ? '—' : `${Math.round(n * 10) / 10}${suffix}`;
 
   return (
     <div className="popover" id="tray-popover">
@@ -106,18 +113,18 @@ export function TrayPopover({
       ) : (
         <div className="popover__stats">
           <StatRow
-            label="Load today"
-            value={`${Math.round(stats.cognitiveLoadPct)}%`}
-            color={loadColor(stats.cognitiveLoadPct)}
+            label="Combined load"
+            value={fmt(current?.loadPct, "%")}
+            color={current?.loadPct == null ? undefined : loadColor(current.loadPct)}
           />
           <StatRow
             label="Switches"
-            value={String(stats.totalSwitches)}
+            value={fmt(current?.switches)}
           />
           <StatRow
             label="WM left"
-            value={`${Math.round(stats.wmCapacityRemaining)}%`}
-            color={wmColor(stats.wmCapacityRemaining)}
+            value={fmt(current?.wmCapacityPct, "%")}
+            color={current?.wmCapacityPct == null ? undefined : wmColor(current.wmCapacityPct)}
           />
         </div>
       )}
@@ -129,51 +136,29 @@ export function TrayPopover({
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
         <div className="popover__mobile-header">
-          <span className="popover__mobile-label">📱 Phone today</span>
+          <span className="popover__mobile-label" title={receiptLabel}>Device-hours today</span>
           <button
             id="btn-sync-mobile"
             className="popover__btn popover__btn--ghost"
             onClick={onSyncMobile}
             disabled={mobileSyncing}
-            title="Refresh phone data"
+            title="Refresh server summary"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
             {mobileSyncing ? '⟳' : '↻'}
           </button>
         </div>
 
-        {mobileSyncing ? (
-          <div className="popover__mobile-value" style={{ color: 'var(--text-muted)' }}>Syncing…</div>
-        ) : hasMobileData ? (
+        {current ? (
           <div style={{ display: 'flex', gap: '12px' }}>
-            {typeof mobileData!.cognitiveLoadPct === 'number' && (
-              <div className="popover__mobile-stat">
-                <span
-                  className="popover__mobile-val"
-                  style={{ color: loadColor(mobileData!.cognitiveLoadPct as number) }}
-                >
-                  {Math.round(mobileData!.cognitiveLoadPct as number)}%
-                </span>
-                <span className="popover__mobile-key">load</span>
-              </div>
-            )}
-            {typeof mobileData!.totalScreenTimeMin === 'number' && (
-              <div className="popover__mobile-stat">
-                <span className="popover__mobile-val">
-                  {Math.round((mobileData!.totalScreenTimeMin as number) / 60 * 10) / 10}h
-                </span>
-                <span className="popover__mobile-key">screen</span>
-              </div>
-            )}
-            {typeof mobileData!.appSwitches === 'number' && (
-              <div className="popover__mobile-stat">
-                <span className="popover__mobile-val">{mobileData!.appSwitches as number}</span>
-                <span className="popover__mobile-key">switches</span>
-              </div>
-            )}
+            <div className="popover__mobile-stat"><span className="popover__mobile-val">{fmt(current.phoneHours, 'h')}</span><span className="popover__mobile-key">phone</span></div>
+            <div className="popover__mobile-stat"><span className="popover__mobile-val">{fmt(current.desktopDeviceHours, 'h')}</span><span className="popover__mobile-key">desktop</span></div>
+            <div className="popover__mobile-stat"><span className="popover__mobile-val">{fmt(current.deviceHours, 'h')}</span><span className="popover__mobile-key">observed total</span></div>
           </div>
         ) : (
-          <div className="popover__mobile-value" style={{ color: 'var(--text-muted)' }}>No phone data today</div>
+          <div className="popover__mobile-value" style={{ color: 'var(--text-muted)' }}>
+            {mobileSyncing ? 'Loading server summary…' : 'Server summary unavailable'}
+          </div>
         )}
       </div>
 
@@ -181,9 +166,9 @@ export function TrayPopover({
 
       {/* ── Footer ─────────────────────────────────────────────── */}
       <footer className="popover__footer">
-        <div className="popover__sync" title="Firestore sync status">
+        <div className="popover__sync" title="Local upload queue status">
           <span className={syncDotClass(stats.syncStatus)} />
-          <span className="popover__sync-text">{syncLabel(stats.syncStatus)}</span>
+          <span className="popover__sync-text">{'Upload: ' + syncLabel(stats.syncStatus)}</span>
         </div>
         <div className="popover__actions">
           {stats.isTracking ? (

@@ -1,6 +1,6 @@
 import type { AccountLease } from './accounts';
 import type { SQLiteStore } from './sqliteStore';
-import { resolvePhoneMetrics, type SessionDocument } from '@cognitrack/shared';
+import { resolvePhoneMetrics, parseDerivedTrayMetrics, type SessionDocument } from '@cognitrack/shared';
 import { getTodayDateString } from './utils';
 
 type ReadOwner = { lease: AccountLease; store: SQLiteStore };
@@ -9,12 +9,25 @@ type ReadOwner = { lease: AccountLease; store: SQLiteStore };
 export function createAccountRequests<T extends ReadOwner>(
   match: (token: unknown) => T | null,
   fetchSession: (uid: string, date: string) => Promise<Pick<SessionDocument, 'phoneMetrics' | 'phoneMetricsByDevice'> | null>,
+  fetchDerived?: (uid: string, date: string) => Promise<unknown>,
 ) {
   return {
     range(token: unknown, from: string, to: string) {
       const owner = match(token);
       return owner ? owner.store.getSessionsInRange(owner.lease.uid, from, to) : [];
     },
+    async derived(token: unknown, date = getTodayDateString()) {
+      const owner = match(token);
+      if (!owner || !fetchDerived) return null;
+      try {
+        const value = await fetchDerived(owner.lease.uid, date);
+        if (match(token) !== owner) return null;
+        return parseDerivedTrayMetrics(value, date);
+      } catch {
+        return null;
+      }
+    },
+    // Legacy compatibility for pre-4B integrations; the tray no longer calls it.
     async mobile(token: unknown, date = getTodayDateString()) {
       const owner = match(token);
       if (!owner) return null;

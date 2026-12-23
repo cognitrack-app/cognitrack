@@ -15,3 +15,5 @@ export * from './sync/online';
 export * from './sync/timezone';
 export * from './metrics/categoryPct';
 export * from './metrics/overlap';
+
+export * from "./derivedReadModel";

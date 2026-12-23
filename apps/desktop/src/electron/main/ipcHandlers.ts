@@ -3,7 +3,7 @@ import { ipcMain } from 'electron';
 import type { SQLiteStore } from './sqliteStore';
 import type { ActiveWindowTracker } from './activeWindowTracker';
 import type { SyncEngine } from '@cognitrack/sync-engine';
-import { fetchSessionByDate } from '@cognitrack/api-client';
+import { fetchSessionByDate, fetchDerivedByDate } from '@cognitrack/api-client';
 import { getTodayDateString } from './utils';
 import type { AccountLease } from './accounts';
 import type { TrayStats } from '../preload/index';
@@ -58,8 +58,9 @@ export function registerIpcHandlers(
     };
   });
   const requests = (event: IpcMainInvokeEvent) => createAccountRequests(
-    token => account(event, token), fetchSessionByDate,
+    token => account(event, token), fetchSessionByDate, fetchDerivedByDate,
   );
   ipcMain.handle('sessions:getRange', (event, token, from: string, to: string) => requests(event).range(token, from, to));
+  ipcMain.handle('sync:pullDerivedMetrics', (event, token, date?: string) => requests(event).derived(token, date));
   ipcMain.handle('sync:pullMobileData', (event, token, date?: string) => requests(event).mobile(token, date));
 }

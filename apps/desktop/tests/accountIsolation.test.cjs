@@ -208,3 +208,32 @@ test('desktop mobile read selects valid mapped phone even when the legacy mirror
   assert.equal(actual.appSwitches, 8);
   assert.equal(await requests.mobile('invalid', date), null);
 });
+
+test('derived IPC uses server totals, keeps zero distinct, rejects old version and revoked account', async () => {
+  const { createAccountRequests } = require('../dist-electron/electron/main/accountRequests');
+  const owner = { lease: { uid: 'A' }, store: {} };
+  let active = owner;
+  const payload = {
+    date, formula_version: '4b.1', source_received_at: '2026-04-19T10:01:00Z',
+    source_coverage: { observed_source_count: 2, phone_active_hours: 0, desktop_active_device_hours: 1,
+      observed_device_hours: 1, phone_switches: 0, desktop_switches: 13 },
+    cognitive_debt_score_pct: 58, context_switches_count_today: 13, working_memory_strain_pct: 22,
+  };
+  const make = value => createAccountRequests(t => t === 'valid' ? active : null,
+    async () => { throw Error('Must not fetch raw phone'); }, async () => value);
+  const result = await make(payload).derived('valid', date);
+  assert.equal(result.loadPct, 58);
+  assert.equal(result.switches, 13);
+  assert.equal(result.wmCapacityPct, 78);
+  assert.equal(result.phoneHours, 0);
+  assert.equal(result.deviceHours, 1);
+  assert.equal(await make({...payload,formula_version:'4a.1'}).derived('valid',date),null);
+  const empty = await make({...payload,source_coverage:{observed_source_count:0}}).derived('valid',date);
+  assert.equal(empty.loadPct,null);
+  assert.equal(empty.switches,null);
+  const late = deferred();
+  const pending = make(late.promise).derived('valid',date);
+  active = {lease:{uid:'B'},store:{}};
+  late.resolve(payload);
+  assert.equal(await pending,null);
+});

@@ -46,6 +46,7 @@ service cloud.firestore {
         ])
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.date == date
+        && (!('updatedAt' in request.resource.data) || request.resource.data.updatedAt == request.time)
         && (!('phoneMetrics' in request.resource.data)
             || request.resource.data.phoneMetrics is map)
         && (!('phoneMetricsByDevice' in request.resource.data)
@@ -58,6 +59,8 @@ service cloud.firestore {
         && request.auth.uid == uid
         && request.resource.data.userId == uid
         && request.resource.data.date == date
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['updatedAt'])
+            || request.resource.data.updatedAt == request.time)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'userId', 'deviceId', 'date', 'timezone',
           'phoneMetrics', 'phoneMetricsByDevice', 'desktopSessions',

@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { TrayPopover } from './TrayPopover';
 import { SignInPopover } from './SignInPopover';
-import type { MobileData, TrayStats } from '../electron/preload/index';
+import type { DerivedTrayMetrics } from '@cognitrack/shared';
+import type { TrayStats } from '../electron/preload/index';
 import type { AuthSnapshot } from '../electron/main/accounts';
 
 const EMPTY_STATS: TrayStats = {
@@ -31,28 +32,32 @@ export default function App() {
 function AccountPopover({ token }: { token: string }) {
   const [stats, setStats] = useState(EMPTY_STATS);
   const [loaded, setLoaded] = useState(false);
-  const [mobileData, setMobileData] = useState<MobileData | null>(null);
+  const [derived, setDerived] = useState<DerivedTrayMetrics | null>(null);
+  const request = useRef(0);
   const [mobileSyncing, setMobileSyncing] = useState(false);
 
   const fetchStats = useCallback(async () => {
     try { setStats(await window.electronAPI.getStats(token)); setLoaded(true); }
     catch { console.warn('[popover] Stats unavailable'); }
   }, [token]);
-  const fetchMobileData = useCallback(async () => {
+  const fetchDerivedData = useCallback(async () => {
+    const id = ++request.current;
     setMobileSyncing(true);
-    try { setMobileData(await window.electronAPI.syncMobileData(token)); }
-    catch { console.warn('[popover] Mobile metrics unavailable'); }
-    finally { setMobileSyncing(false); }
+    try {
+      const value = await window.electronAPI.getDerivedMetrics(token);
+      if (id === request.current) setDerived(value);
+    } catch { if (id === request.current) setDerived(null); }
+    finally { if (id === request.current) setMobileSyncing(false); }
   }, [token]);
   useEffect(() => {
     void fetchStats();
-    void fetchMobileData();
-    const interval = setInterval(fetchStats, 30_000);
+    void fetchDerivedData();
+    const interval = setInterval(() => { void fetchStats(); void fetchDerivedData(); }, 30_000);
     const cleanup = window.electronAPI.onStatsUpdate((owner, data) => {
       if (owner === token) { setStats(data); setLoaded(true); }
     });
-    return () => { clearInterval(interval); cleanup(); };
-  }, [fetchStats, fetchMobileData, token]);
+    return () => { clearInterval(interval); ++request.current; cleanup(); };
+  }, [fetchStats, fetchDerivedData, token]);
 
   const handlePause = useCallback(async () => {
     const result = await window.electronAPI.pauseTracking(token);
@@ -63,5 +68,5 @@ function AccountPopover({ token }: { token: string }) {
     setStats(prev => ({ ...prev, isTracking: result.isTracking }));
   }, [token]);
   return <TrayPopover stats={stats} loaded={loaded} onPause={handlePause} onResume={handleResume}
-    mobileData={mobileData} mobileSyncing={mobileSyncing} onSyncMobile={fetchMobileData} />;
+    derived={derived} mobileSyncing={mobileSyncing} onSyncMobile={fetchDerivedData} />;
 }
