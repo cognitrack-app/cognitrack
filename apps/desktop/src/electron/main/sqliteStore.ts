@@ -1,4 +1,3 @@
-import { app } from 'electron';
 import Database from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
@@ -54,7 +53,7 @@ export interface DailyMetricsRow {
 export class SQLiteStore {
   private db: Database.Database;
 
-  constructor(dbDir = path.join(app.getPath('userData'), 'db')) {
+  constructor(dbDir: string) {
     fs.mkdirSync(dbDir, { recursive: true });
 
     const dbPath = path.join(dbDir, 'cognitrack.db');
@@ -167,6 +166,19 @@ export class SQLiteStore {
       eventType:  r.eventType  as AppEvent['eventType'],
       deviceType: r.deviceType as DeviceType,
     }));
+  }
+
+  /** Dates with raw events not covered by the last computed snapshot. */
+  getUnprocessedEventDates(): string[] {
+    const rows = this.db.prepare(`
+      SELECT strftime('%Y-%m-%d', e.timestamp / 1000, 'unixepoch', 'localtime') AS day
+      FROM app_events e
+      LEFT JOIN daily_metrics m ON m.date = strftime('%Y-%m-%d', e.timestamp / 1000, 'unixepoch', 'localtime')
+      GROUP BY day, m.updatedAt
+      HAVING m.updatedAt IS NULL OR MAX(e.timestamp) >= m.updatedAt
+      ORDER BY day
+    `).all() as { day: string }[];
+    return rows.map(row => row.day);
   }
 
   getSwitchCountToday(): number {

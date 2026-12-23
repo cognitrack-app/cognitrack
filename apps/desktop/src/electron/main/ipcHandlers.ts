@@ -1,98 +1,65 @@
+import type { IpcMainInvokeEvent } from 'electron';
 import { ipcMain } from 'electron';
 import type { SQLiteStore } from './sqliteStore';
 import type { ActiveWindowTracker } from './activeWindowTracker';
 import type { SyncEngine } from '@cognitrack/sync-engine';
 import { fetchSessionByDate } from '@cognitrack/api-client';
 import { getTodayDateString } from './utils';
+import type { AccountLease } from './accounts';
+import type { TrayStats } from '../preload/index';
+import { createAccountRequests } from './accountRequests';
 
-/**
- * Tray-only IPC handlers for the desktop agent.
- *
- * The desktop client is a silent data pipe — all dashboard UI lives on
- * mobile. These handlers power ONLY the tiny tray popover:
- *   tracker:status        – is tracking active?
- *   tracker:pause         – pause tracking
- *   tracker:resume        – resume tracking
- *   tray:getStats         – 3 scalars for the popover readout
- *   sessions:getRange     – daily_metrics rows for a date range
- *   sync:pullMobileData   – fetch today's phone metrics from Firestore
- */
+export interface IpcAccount {
+  lease: AccountLease;
+  store: SQLiteStore;
+  sync: { engine: SyncEngine };
+  tracker: ActiveWindowTracker;
+  canTrack: () => boolean;
+}
+
+const emptyStats = (): TrayStats => ({
+  isTracking: false, cognitiveLoadPct: 0, totalSwitches: 0, wmCapacityRemaining: 100,
+  syncStatus: { pending: 0, syncing: 0, synced: 0, failed: 0, total: 0 },
+});
+
+/** Every data/track request carries the active process-local session token. */
 export function registerIpcHandlers(
-  store: SQLiteStore,
-  tracker: ActiveWindowTracker,
-  syncEngine: SyncEngine,
+  match: (token: unknown) => IpcAccount | null,
+  trusted: (event: IpcMainInvokeEvent) => boolean,
   refreshTray: () => void,
-  // Getter instead of a captured value so we always read the post-auth UID
-  // even though registerIpcHandlers() is called before sign-in completes.
-  getUserId: () => string,
-  canTrack: () => boolean,
 ): void {
+  const account = (event: IpcMainInvokeEvent, token: unknown) => trusted(event) ? match(token) : null;
 
-  // ── Tracker lifecycle ───────────────────────────────────────────────────────
-
-  ipcMain.handle('tracker:status', () => ({
-    isTracking: tracker.isRunning(),
+  ipcMain.handle('tracker:status', (event, token) => ({
+    isTracking: account(event, token)?.tracker.isRunning() ?? false,
   }));
-
-  ipcMain.handle('tracker:pause', () => {
-    tracker.stop();
-    refreshTray(); // update tray context menu label immediately
+  ipcMain.handle('tracker:pause', (event, token) => {
+    account(event, token)?.tracker.stop();
+    refreshTray();
     return { isTracking: false };
   });
-
-  ipcMain.handle('tracker:resume', () => {
-    if (!canTrack()) return { isTracking: false };
-    tracker.start();
-    refreshTray(); // update tray context menu label immediately
-    return { isTracking: true };
+  ipcMain.handle('tracker:resume', (event, token) => {
+    const owner = account(event, token);
+    if (!owner?.canTrack()) return { isTracking: false };
+    owner.tracker.start();
+    refreshTray();
+    return { isTracking: owner.tracker.isRunning() };
   });
-
-  // ── Tray popover stats ────────────────────────────────────────────────────────
-
-  ipcMain.handle('tray:getStats', () => {
-    const today   = getTodayDateString();
-    const metrics = getUserId() ? store.getDailyMetrics(today) : null;
+  ipcMain.handle('tray:getStats', (event, token) => {
+    const owner = account(event, token);
+    if (!owner) return emptyStats();
+    const metrics = owner.store.getDailyMetrics(getTodayDateString());
     return {
-      isTracking:          tracker.isRunning(),
-      cognitiveLoadPct:    metrics?.cognitiveLoadPct    ?? 0,
-      totalSwitches:       metrics?.totalSwitches       ?? 0,
+      isTracking: owner.tracker.isRunning(),
+      cognitiveLoadPct: metrics?.cognitiveLoadPct ?? 0,
+      totalSwitches: metrics?.totalSwitches ?? 0,
       wmCapacityRemaining: metrics?.wmCapacityRemaining ?? 100,
-      syncStatus:          syncEngine.getQueueStatus(),
+      syncStatus: owner.sync.engine.getQueueStatus(),
     };
   });
-
-  ipcMain.handle('sessions:getRange', (_event, userId: string, from: string, to: string) => {
-    if (!getUserId() || getUserId() !== userId) return [];
-    return store.getSessionsInRange(userId, from, to);
-  });
-
-  // ── Mobile sync ────────────────────────────────────────────────────────────────────
-
-  /**
-   * Pull today's (or a given date's) phone metrics from Firestore.
-   *
-   * The mobile app writes into `users/{uid}/sessions/{date}.phoneMetrics`.
-   * This handler fetches that document and returns the phoneMetrics field so
-   * the tray popover can show a cross-device cognitive load snapshot.
-   *
-   * Returns null if:
-   *   - The user hasn't opened the phone app today
-   *   - The Firestore document doesn't exist yet
-   *   - The network is unavailable (fetchSessionByDate throws → caller handles)
-   */
-  ipcMain.handle('sync:pullMobileData', async (_event, date?: string) => {
-    const uid = getUserId();
-    if (!uid) {
-      console.warn('[sync:pullMobileData] Called before auth — returning null');
-      return null;
-    }
-    const targetDate = date ?? getTodayDateString();
-    try {
-      const session = await fetchSessionByDate(uid, targetDate);
-      return session?.phoneMetrics ?? null;
-    } catch (err) {
-      console.error('[sync:pullMobileData] Firestore fetch failed:', err);
-      return null;
-    }
-  });
+  const requests = (event: IpcMainInvokeEvent) => createAccountRequests(
+    token => account(event, token), fetchSessionByDate,
+  );
+  ipcMain.handle('sessions:getRange', (event, token, from: string, to: string) => requests(event).range(token, from, to));
+  ipcMain.handle('sync:pullMobileData', (event, token, date?: string) => requests(event).mobile(token, date));
 }

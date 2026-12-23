@@ -26,6 +26,16 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # node-gyp@9.4.1 requires Python distutils (removed in Python 3.12+) to build better-sqlite3.
+      - uses: actions/setup-python@v5
+        id: setup-python
+        with:
+          python-version: '3.11'
+      - name: Configure Python for node-gyp
+        shell: bash
+        run: |
+          echo "PYTHON=${{ steps.setup-python.outputs.python-path }}" >> "$GITHUB_ENV"
+          echo "npm_config_python=${{ steps.setup-python.outputs.python-path }}" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:all
       - run: pnpm test
@@ -40,6 +50,16 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # node-gyp@9.4.1 requires Python distutils (removed in Python 3.12+) to build better-sqlite3.
+      - uses: actions/setup-python@v5
+        id: setup-python
+        with:
+          python-version: '3.11'
+      - name: Configure Python for node-gyp
+        shell: bash
+        run: |
+          echo "PYTHON=${{ steps.setup-python.outputs.python-path }}" >> "$GITHUB_ENV"
+          echo "npm_config_python=${{ steps.setup-python.outputs.python-path }}" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:core
       - run: pnpm --filter @cognitrack/desktop build

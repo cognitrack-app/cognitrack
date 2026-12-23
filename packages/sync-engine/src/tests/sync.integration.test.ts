@@ -217,3 +217,40 @@ describe('SyncEngine', () => {
   });
 
 });
+
+// A retired owner may have a Firebase request already in flight. Its late
+// result must neither acknowledge old rows nor access a closed connection.
+describe('retired-account flush', () => {
+  it('disposes safely during a write and leaves the row recoverable', async () => {
+    const db = new Database(':memory:');
+    let release!: () => void;
+    const entered = new Promise<void>(resolve => { release = resolve; });
+    let complete!: () => void;
+    const completed = new Promise<void>(resolve => { complete = resolve; });
+    const engine = new SyncEngine({ db, writeSessionFn: async () => { release(); await completed; } });
+    engine.push('A', mockSession.date, mockSession.deviceId, mockSession);
+    const flushing = engine.flush();
+    await entered;
+    engine.dispose();
+    complete();
+    await flushing;
+    expect(qStats(db)).toMatchObject({ synced: 0, syncing: 1 });
+    db.close();
+  });
+
+  it('never accesses a closed DB after the retired upload fails', async () => {
+    const db = new Database(':memory:');
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    let reject!: (error: Error) => void;
+    const pending = new Promise<void>((_, fail) => { reject = fail; });
+    const engine = new SyncEngine({ db, writeSessionFn: async () => { entered(); await pending; } });
+    engine.push('A', mockSession.date, mockSession.deviceId, mockSession);
+    const flushing = engine.flush();
+    await started;
+    engine.dispose();
+    db.close();
+    reject(new Error('offline'));
+    await expect(flushing).resolves.toBeUndefined();
+  });
+});

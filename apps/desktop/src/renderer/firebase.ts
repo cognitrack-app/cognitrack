@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { initializeAuth, inMemoryPersistence, browserPopupRedirectResolver } from 'firebase/auth';
 
 // ─── Singleton guard: safe to import multiple times or in hot-reload ──────────
 const firebaseConfig = {
@@ -13,4 +13,9 @@ const firebaseConfig = {
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-export const auth = getAuth(app);
+// The renderer is only an OAuth credential broker, never the trusted account
+// owner. Do not retain a separate browser Firebase session across restarts.
+export const auth = initializeAuth(app, {
+  persistence: inMemoryPersistence,
+  popupRedirectResolver: browserPopupRedirectResolver,
+});
