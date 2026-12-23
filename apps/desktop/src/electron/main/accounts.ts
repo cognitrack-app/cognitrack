@@ -152,7 +152,7 @@ interface StorageOptions {
 export function openAccountStorage(profile: string, lease: AccountLease, options: StorageOptions) {
   lease.requireCurrent();
   const directory = lease.databaseDirectory(profile);
-  const store = new SQLiteStore(directory);
+  const store = new SQLiteStore(directory, lease);
   try {
     const sync = openDesktopSync(directory, {
       getOnlineStatus: () => lease.isCurrent() && options.online(),

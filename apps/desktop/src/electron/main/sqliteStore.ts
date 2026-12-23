@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import type { AppEvent, Category, DeviceType } from '@cognitrack/shared';
 import { getTodayDateString } from './utils';
+import { ActivitySnapshotJournal, type TimelineOwner } from './activitySnapshotJournal';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -59,8 +60,9 @@ export interface DailyMetricsRow {
  */
 export class SQLiteStore {
   private db: Database.Database;
+  private readonly timelineJournal: ActivitySnapshotJournal | null;
 
-  constructor(dbDir: string) {
+  constructor(dbDir: string, owner?: TimelineOwner) {
     fs.mkdirSync(dbDir, { recursive: true });
 
     const dbPath = path.join(dbDir, 'cognitrack.db');
@@ -72,6 +74,12 @@ export class SQLiteStore {
     this.db.pragma('synchronous = NORMAL');
 
     this.init();
+    this.timelineJournal = owner ? new ActivitySnapshotJournal(this.db, owner) : null;
+  }
+
+  get activityTimeline(): ActivitySnapshotJournal {
+    if (!this.timelineJournal) throw new Error('Timeline journal requires an authenticated account');
+    return this.timelineJournal;
   }
 
   private init(): void {
