@@ -13,6 +13,7 @@
 
 import {
   resolvePhoneMetrics,
+  resolveProtocolBreakEvents,
   withResolvedPhoneMetrics,
 } from '../src/phoneMetricsResolution';
 import type { SessionDocument, StoredPhoneSyncPayload } from '../src/types';
@@ -27,6 +28,11 @@ function makePayload(lastUpdated: string | undefined, marker: string) {
     lastUpdated,
     hourlyLoad: Array(24).fill(0),
     cognitiveLoadPct: 10,
+    cognitiveDebt: 10, wmCapacityRemaining: 90, residueAtEOD: 0.1,
+    totalScreenTime: 1, totalPickups: 2, switchVelocityPeak: 3, peakLoadHour: 10,
+    timezone: 'Europe/Copenhagen', schemaVersion: 2,
+    categoryBreakdown: { productive: 100, tools: 0, entertainment: 0, social: 0, passiveWaste: 0 },
+    break_events: [],
     totalSwitches: marker.length,
   } as unknown as StoredPhoneSyncPayload;
 }
@@ -52,7 +58,7 @@ describe('resolvePhoneMetrics', () => {
     const older = makePayload('2026-12-23T08:00:00Z', 'old');
     const newer = makePayload('2026-12-23T09:00:00Z', 'new');
     const s = session({
-      phoneMetricsByDevice: { dev1: older, dev2: newer },
+      phoneMetricsByDevice: { [older.deviceId]: older, [newer.deviceId]: newer },
     });
     expect(resolvePhoneMetrics(s)).toBe(newer);
   });
@@ -62,7 +68,7 @@ describe('resolvePhoneMetrics', () => {
     const mapped = makePayload('2026-12-23T10:00:00Z', 'same');
     const s = session({
       phoneMetrics: legacy,
-      phoneMetricsByDevice: { dev1: mapped },
+      phoneMetricsByDevice: { [mapped.deviceId]: mapped },
     });
     expect(resolvePhoneMetrics(s)).toBe(legacy);
   });
@@ -72,7 +78,7 @@ describe('resolvePhoneMetrics', () => {
     const stale = makePayload('2026-12-23T06:00:00Z', 'stale-map');
     const s = session({
       phoneMetrics: legacy,
-      phoneMetricsByDevice: { dev1: stale },
+      phoneMetricsByDevice: { [stale.deviceId]: stale },
     });
     expect(resolvePhoneMetrics(s)).toBe(legacy);
   });
@@ -82,7 +88,7 @@ describe('resolvePhoneMetrics', () => {
     const fresh = makePayload('2026-12-23T12:00:00Z', 'fresh-map');
     const s = session({
       phoneMetrics: legacy,
-      phoneMetricsByDevice: { dev1: fresh },
+      phoneMetricsByDevice: { [fresh.deviceId]: fresh },
     });
     expect(resolvePhoneMetrics(s)).toBe(fresh);
   });
@@ -93,7 +99,7 @@ describe('resolvePhoneMetrics', () => {
     const missing = makePayload(undefined, 'missing');
     const s = session({
       phoneMetrics: bogus,
-      phoneMetricsByDevice: { dev1: valid, dev2: missing },
+      phoneMetricsByDevice: { [valid.deviceId]: valid, [missing.deviceId]: missing },
     });
     expect(resolvePhoneMetrics(s)).toBe(valid);
   });
@@ -104,7 +110,7 @@ describe('resolvePhoneMetrics', () => {
       phoneMetricsByDevice: {
         dev1: null as unknown as StoredPhoneSyncPayload,
         dev2: [] as unknown as StoredPhoneSyncPayload,
-        dev3: good,
+        [good.deviceId]: good,
       } as Record<string, StoredPhoneSyncPayload>,
     });
     expect(resolvePhoneMetrics(s)).toBe(good);
@@ -120,8 +126,8 @@ describe('resolvePhoneMetrics', () => {
       const bogus = { lastUpdated: '2099-12-23T10:00:00Z' };
       const s = session({
         phoneMetricsByDevice: {
-          devA: phoneA,
-          devB: phoneB,
+          [phoneA.deviceId]: phoneA,
+          [phoneB.deviceId]: phoneB,
           bogus: bogus as unknown as StoredPhoneSyncPayload,
         },
       });
@@ -136,7 +142,7 @@ describe('resolvePhoneMetrics', () => {
     };
     const s = session({
       phoneMetrics: broken as unknown as StoredPhoneSyncPayload,
-      phoneMetricsByDevice: { dev1: good },
+      phoneMetricsByDevice: { [good.deviceId]: good },
     });
     expect(resolvePhoneMetrics(s)).toBe(good);
   });
@@ -149,6 +155,22 @@ describe('resolvePhoneMetrics', () => {
       },
     });
     expect(resolvePhoneMetrics(s)).toBeUndefined();
+  });
+
+  test.each([
+    { hourlyLoad: Array(24).fill('invalid') },
+    { hourlyLoad: Array(24).fill(Infinity) },
+    { hourlyLoad: Array(24).fill(NaN) },
+    { totalScreenTime: -1 },
+    { categoryBreakdown: undefined },
+    { date: '2026-12-22' },
+    { deviceId: 'impostor' },
+  ])('newer malformed mapped snapshot cannot suppress a valid phone (%j)', patch => {
+    const good = makePayload('2026-12-23T09:00:00Z', 'good');
+    const bad = { ...makePayload('2026-12-23T12:00:00Z', 'bad'), ...patch };
+    expect(resolvePhoneMetrics(session({
+      phoneMetricsByDevice: { [good.deviceId]: good, 'device-bad': bad as StoredPhoneSyncPayload },
+    }))).toBe(good);
   });
 
   test('empty map with no legacy → undefined', () => {
@@ -164,7 +186,7 @@ describe('withResolvedPhoneMetrics', () => {
     const fresh = makePayload('2026-12-23T12:00:00Z', 'new');
     const original = session({
       phoneMetrics: legacy,
-      phoneMetricsByDevice: { dev1: fresh },
+      phoneMetricsByDevice: { [fresh.deviceId]: fresh },
       combinedLoad: 42,
       dualFragmentation: 3,
     });
@@ -188,4 +210,17 @@ describe('withResolvedPhoneMetrics', () => {
     expect(resolved.phoneMetrics).toBeUndefined();
     expect(resolved.combinedLoad).toBe(7);
   });
+});
+
+
+test('a later phone upload does not erase a historical protocol event in the before snapshot', () => {
+  const br = {
+    start_time: '2026-12-23T08:00:00Z', end_time: '2026-12-23T08:05:00Z',
+    activity_type: 'STRUCTURED' as const, duration_minutes: 5,
+    debt_before: 20, debt_after: 10, pts_recovered: 10, efficiency_pct: 50,
+  };
+  const old = session({ phoneMetrics: { ...makePayload('2026-12-23T08:05:00Z', 'old'), break_events: [br] } });
+  const next = session({ phoneMetrics: makePayload('2026-12-23T10:00:00Z', 'new') });
+  expect(resolveProtocolBreakEvents(next, old)).toEqual([br]);
+  expect(resolveProtocolBreakEvents({ ...next, protocolBreakEvents: [br] }, old)).toEqual([br]);
 });

@@ -1,6 +1,6 @@
 import type { AccountLease } from './accounts';
 import type { SQLiteStore } from './sqliteStore';
-import type { SessionDocument } from '@cognitrack/shared';
+import { resolvePhoneMetrics, type SessionDocument } from '@cognitrack/shared';
 import { getTodayDateString } from './utils';
 
 type ReadOwner = { lease: AccountLease; store: SQLiteStore };
@@ -8,7 +8,7 @@ type ReadOwner = { lease: AccountLease; store: SQLiteStore };
 /** Account-bound query handlers, independent of Electron and Firebase transport. */
 export function createAccountRequests<T extends ReadOwner>(
   match: (token: unknown) => T | null,
-  fetchSession: (uid: string, date: string) => Promise<Pick<SessionDocument, 'phoneMetrics'> | null>,
+  fetchSession: (uid: string, date: string) => Promise<Pick<SessionDocument, 'phoneMetrics' | 'phoneMetricsByDevice'> | null>,
 ) {
   return {
     range(token: unknown, from: string, to: string) {
@@ -21,7 +21,13 @@ export function createAccountRequests<T extends ReadOwner>(
       try {
         const session = await fetchSession(owner.lease.uid, date);
         // Recheck the same resource and token after the asynchronous call.
-        return match(token) === owner ? session?.phoneMetrics ?? null : null;
+        if (match(token) !== owner || !session) return null;
+        const phone = resolvePhoneMetrics({ ...session, date });
+        return phone ? {
+          ...phone,
+          totalScreenTimeMin: phone.totalScreenTime * 60,
+          appSwitches: phone.totalSwitches,
+        } : null;
       } catch {
         console.warn('[sync] Mobile metrics fetch failed');
         return null;

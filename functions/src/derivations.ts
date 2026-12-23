@@ -19,6 +19,8 @@ import type {
   DebtArcAnnotation,
 } from '@cognitrack/shared';
 
+import { resolveSessionBreakEvents } from '@cognitrack/shared';
+
 const AWAKE_HOURS = 16;
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
@@ -56,6 +58,7 @@ function hourlySum(a: number[], b: number[]): number[] {
 
 export interface CachedSession {
   date: string;
+  protocolBreakEvents?: BreakEvent[];
   phoneMetrics?: {
     hourlyLoad: number[];
     cognitiveLoadPct: number;
@@ -310,9 +313,8 @@ export function computeDerivedDayMetrics(
   // ── Recovery ───────────────────────────────────────────────────────────────
   // Compute from verified break events only (efficiency >= 40%).
   // Idle time and unstructured non-breaks are excluded.
-  const phoneBreaksForRecovery: BreakEvent[] = p?.break_events ?? [];
-  const desktopBreaksForRecovery: BreakEvent[] = desktops.flatMap(d => d.break_events ?? []);
-  const allBreaksForRecovery = [...phoneBreaksForRecovery, ...desktopBreaksForRecovery];
+  const allBreaks = resolveSessionBreakEvents(today);
+  const allBreaksForRecovery = allBreaks;
   const verifiedBreakMinutes = allBreaksForRecovery
     .filter(b => b.efficiency_pct >= 40)
     .reduce((sum, b) => sum + b.duration_minutes, 0);
@@ -333,9 +335,7 @@ export function computeDerivedDayMetrics(
 
   // Recovery WoW label — compares against last 7 sessions' verified break minutes
   const last7RecoveryMin = sessionsToUse.map(s => {
-    const phoneB = s.phoneMetrics?.break_events ?? [];
-    const desktopB = Object.values(s.desktopSessions ?? {}).flatMap(d => d.break_events ?? []);
-    const verified = [...phoneB, ...desktopB]
+    const verified = resolveSessionBreakEvents(s)
       .filter(b => b.efficiency_pct >= 40)
       .reduce((sum, b) => sum + b.duration_minutes, 0);
     if (verified > 0) return verified;
@@ -347,14 +347,6 @@ export function computeDerivedDayMetrics(
     : recoveryMinutes > avgLastWeekRecovery * 1.1 ? 'Improved vs last wk.'
     : recoveryMinutes < avgLastWeekRecovery * 0.9 ? 'Declined vs last wk.'
     : 'Stable vs last wk.';
-
-  // ── Break Events (merged from both devices) ────────────────────────────────
-  const phoneBreaks: BreakEvent[] = p?.break_events ?? [];
-  const desktopBreaks: BreakEvent[] = desktops.flatMap(d => d.break_events ?? []);
-  // Deduplicate overlapping breaks (same time window within 5 min)
-  const allBreaks = [...phoneBreaks, ...desktopBreaks].sort(
-    (a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime()
-  );
 
   // ── Debt Arc (24h cumulative line chart) ───────────────────────────────────
   // Build cumulative debt % using combinedHourlyLoad as a running accumulator

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { computeDerivedDayMetrics } from './derivations';
+import { withResolvedPhoneMetrics } from '@cognitrack/shared';
 import type { SessionDocument, UserConfig, StoredPhoneSyncPayload, StoredDesktopSyncPayload } from '@cognitrack/shared';
 
 describe('derivations', () => {
@@ -256,4 +257,40 @@ describe('derivations', () => {
     expect(derived.recovery_radar.recovery).toBeGreaterThanOrEqual(0);
     expect(derived.recovery_radar.circadian).toBeGreaterThanOrEqual(0);
   });
+  const protocolBreak = {
+    start_time: '2026-04-24T08:00:00Z', end_time: '2026-04-24T08:05:00Z',
+    activity_type: 'STRUCTURED' as const, duration_minutes: 5,
+    debt_before: 20, debt_after: 10, pts_recovered: 10, efficiency_pct: 50,
+  };
+
+  it('preserves a completed protocol even without any measured phone payload', () => {
+    const onlyProtocol = {
+      date: mockPhoneMetrics.date,
+      protocolBreakEvents: [protocolBreak],
+    };
+    const derived = computeDerivedDayMetrics(withResolvedPhoneMetrics(onlyProtocol), [], mockConfig);
+    expect(derived.break_events).toEqual([protocolBreak]);
+    expect(derived.recovery_verified_break_minutes).toBe(5);
+    expect(derived.screen_time_hours_today).toBe(0);
+  });
+
+  it('preserves and deduplicates protocol events across mirror, devices and durable storage', () => {
+    const older = { ...mockPhoneMetrics, lastUpdated: '2026-04-24T09:00:00Z', break_events: [protocolBreak] };
+    const latest = { ...mockPhoneMetrics, deviceId: 'phone-B', lastUpdated: '2026-04-24T10:00:00Z', break_events: [] };
+    const day = {
+      date: mockPhoneMetrics.date,
+      phoneMetrics: older,
+      phoneMetricsByDevice: { [older.deviceId]: older, [latest.deviceId]: latest },
+      protocolBreakEvents: [protocolBreak],
+    };
+    const normalized = withResolvedPhoneMetrics(day);
+    expect(normalized.phoneMetrics?.deviceId).toBe('phone-B');
+    const derived = computeDerivedDayMetrics(normalized, [], mockConfig);
+    expect(derived.break_events).toEqual([protocolBreak]);
+    expect(derived.recovery_verified_break_minutes).toBe(5);
+    // The following snapshot replaces the phone arrays entirely.
+    const reSynced = withResolvedPhoneMetrics({ ...day, phoneMetrics: latest, phoneMetricsByDevice: { 'phone-B': latest } });
+    expect(computeDerivedDayMetrics(reSynced, [], mockConfig).break_events).toEqual([protocolBreak]);
+  });
+
 });

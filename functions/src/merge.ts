@@ -29,7 +29,7 @@
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { getFirestore, FieldValue, Transaction } from 'firebase-admin/firestore';
 import { Logging } from '@google-cloud/logging';
-import { calculateWeightedOverlap, computeDualDeviceFragmentation, normalizeToUtcBuckets, resolvePhoneMetrics, withResolvedPhoneMetrics } from "@cognitrack/shared";
+import { calculateWeightedOverlap, computeDualDeviceFragmentation, normalizeToUtcBuckets, resolvePhoneMetrics, resolveProtocolBreakEvents, withResolvedPhoneMetrics } from "@cognitrack/shared";
 import type {
   DesktopSyncPayload,
   PhoneSyncPayload,
@@ -153,6 +153,21 @@ export const mergeAgentData = onDocumentWritten(
     const db = getFirestore();
     const sessionRef = db.collection('users').doc(uid).collection('sessions').doc(date);
     const derivedRef = db.collection('users').doc(uid).collection('derived').doc(date);
+
+    // Upgrade old mirror-embedded protocol events on any write, even if
+    // this particular upload has just replaced the old mirror. arrayUnion
+    // is atomic/idempotent; the follow-up trigger finds no missing events.
+    const allProtocols = resolveProtocolBreakEvents(data, { ...existingData, date });
+    const durableProtocols = resolveProtocolBreakEvents({ date, protocolBreakEvents: data.protocolBreakEvents });
+    const keyOf = (b: (typeof allProtocols)[number]) =>
+      JSON.stringify([Date.parse(b.start_time), Date.parse(b.end_time), b.activity_type]);
+    const storedKeys = new Set(durableProtocols.map(keyOf));
+    const missingProtocols = allProtocols.filter(b => !storedKeys.has(keyOf(b)));
+    if (missingProtocols.length > 0) {
+      await sessionRef.set({ protocolBreakEvents: FieldValue.arrayUnion(...missingProtocols) }, { merge: true });
+    }
+    data.protocolBreakEvents = allProtocols;
+
 
     // ────────────────────────────────────────────────────────────────────────────
     // PASS 1 ─ Cross-device merge
@@ -401,6 +416,7 @@ async function runDerivedPass(
     {
       last7: cached.last7Sessions.map(s => ({
         date: s.date,
+        protocolBreakEvents: allSessions.find(fresh => fresh.date === s.date)?.protocolBreakEvents ?? [],
         phoneMetrics: s.phoneMetrics ? {
           hourlyLoad: s.phoneMetrics.hourlyLoad,
           cognitiveLoadPct: s.phoneMetrics.cognitiveLoadPct,
@@ -466,6 +482,7 @@ async function runDerivedPass(
     cachedContext = {
       last7: cached.last7Sessions.map(s => ({
         date: s.date,
+        protocolBreakEvents: allSessions.find(fresh => fresh.date === s.date)?.protocolBreakEvents ?? [],
         phoneMetrics: s.phoneMetrics ? {
           hourlyLoad: s.phoneMetrics.hourlyLoad,
           cognitiveLoadPct: s.phoneMetrics.cognitiveLoadPct,
@@ -542,7 +559,7 @@ async function runDerivedPass(
   if (allSessions.length > 0) {
     const cacheData: any = {
       userId: uid,
-      version: 'derivations-v1.3.0', // Match COMPUTATION_VERSION in cache.ts
+      version: 'derivations-v1.4.0', // Match COMPUTATION_VERSION in cache.ts
       cachedAt: new Date(), // Will be converted to server timestamp in setDerivedCache
       last7Sessions: allSessions.slice(0, 7).map(s => ({
         date: s.date,

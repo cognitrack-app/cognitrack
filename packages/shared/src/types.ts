@@ -162,6 +162,8 @@ export interface SessionDocument {
    * see resolvePhoneMetrics().
    */
   phoneMetricsByDevice?: Record<string, StoredPhoneSyncPayload>;
+  /** Server-owned protocol completions, independent of replaceable agent snapshots. */
+  protocolBreakEvents?: BreakEvent[];
   desktopSessions?: Record<string, StoredDesktopSyncPayload>;
   // ENG-06: Separate switch counts (not summed)
   phoneTotalSwitches?: number;

@@ -185,3 +185,26 @@ test('no daily snapshot is marked computed when durable outbox insertion fails',
   assert.equal(store.getDailyMetrics(date),null);
   assert.deepEqual(store.getUnprocessedEventDates(),[date]);
 });
+
+test('desktop mobile read selects valid mapped phone even when the legacy mirror is older', async () => {
+  const { createAccountRequests } = require('../dist-electron/electron/main/accountRequests');
+  const owner = { lease: { uid: 'A' }, store: {} };
+  const makePhone = (deviceId, lastUpdated, totalScreenTime, totalSwitches) => ({
+    date, deviceId, lastUpdated, platform: 'android', timezone: 'Europe/Copenhagen',
+    hourlyLoad: Array(24).fill(0), cognitiveDebt: 4, cognitiveLoadPct: 4,
+    wmCapacityRemaining: 96, residueAtEOD: 0, totalScreenTime, totalSwitches,
+    totalPickups: 1, switchVelocityPeak: 1, peakLoadHour: 10,
+    categoryBreakdown: { productive: 100, tools: 0, social: 0, entertainment: 0, passiveWaste: 0 },
+    break_events: [], schemaVersion: 2,
+  });
+  const a = makePhone('a', '2026-04-19T08:00:00Z', 1, 2);
+  const b = makePhone('b', '2026-04-19T09:00:00Z', 2, 8);
+  const requests = createAccountRequests(t => t === 'valid' ? owner : null, async () => ({
+    date, phoneMetrics: a, phoneMetricsByDevice: { a, b },
+  }));
+  const actual = await requests.mobile('valid', date);
+  assert.equal(actual.deviceId, 'b');
+  assert.equal(actual.totalScreenTimeMin, 120);
+  assert.equal(actual.appSwitches, 8);
+  assert.equal(await requests.mobile('invalid', date), null);
+});
