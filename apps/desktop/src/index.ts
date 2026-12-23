@@ -8,7 +8,7 @@ import { firebaseAuthBackend } from './electron/main/firebaseAuthBackend';
 import { registerIpcHandlers } from './electron/main/ipcHandlers';
 import { ActiveWindowTracker } from './electron/main/activeWindowTracker';
 import { getDeviceId } from './electron/main/deviceId';
-import { processBatch } from './electron/main/batchProcessor';
+import { persistDirtyBatches } from './electron/main/batchProcessor';
 import { ensureAccessibilityPermission } from './electron/main/macPermissions';
 import { getTodayDateString } from './electron/main/utils';
 import { HeartbeatSync } from '@cognitrack/sync-engine';
@@ -132,8 +132,9 @@ app.on('before-quit', event => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       if (owner?.lease.isCurrent()) {
+        persistDirtyBatches(owner.store, owner.sync.engine, owner.lease.uid, owner.lease.deviceId);
         await Promise.race([
-          processBatch(owner.store, owner.sync.engine, owner.lease.uid, owner.lease.deviceId),
+          owner.sync.engine.flush(),
           new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); }),
         ]);
       }
@@ -279,7 +280,6 @@ function buildTrayMenu(): Menu {
 
 /** Per-account adaptive scheduler; all closures capture an immutable runtime. */
 function scheduleAdaptiveBatch(owner: DesktopRuntime): () => void {
-  let lastProcessedDate = getTodayDateString();
   let lastSyncedLoadPct = 0;
   let lastSyncedVelocityPeak = 0;
   let lastSyncedAt = Date.now();
@@ -293,15 +293,9 @@ function scheduleAdaptiveBatch(owner: DesktopRuntime): () => void {
     const nowOnline = net.isOnline();
     if (nowOnline !== online) { online = nowOnline; engine.setOnline(online); }
     const date = getTodayDateString();
-    const batch = (day: string) => processBatch(owner.store, engine, owner.lease.uid, owner.lease.deviceId,
-      stats => publishStats(owner.lease, stats), owner.tracker, day);
     try {
-      if (date !== lastProcessedDate) {
-        await batch(lastProcessedDate);
-        if (!current()) return;
-        lastProcessedDate = date;
-      }
-      await batch(date);
+      persistDirtyBatches(owner.store, engine, owner.lease.uid, owner.lease.deviceId,
+        stats => publishStats(owner.lease, stats), owner.tracker);
       if (!current()) return;
       // Even if there are no events today, retry pending previous days.
       await engine.flush();

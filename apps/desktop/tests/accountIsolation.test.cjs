@@ -116,18 +116,20 @@ test('device identity persists per installation and ignores legacy hardware iden
 
 test('late active-window result is discarded after stop; restarted tracker has fresh app state', async t=>{
   const root=profile(t), store=new SQLiteStore(root); t.after(()=>store.close());
-  const monitor=new EventEmitter(); monitor.getSystemIdleTime=()=>0;
-  let tick; const first=deferred(); let query=()=>first.promise;
+  const monitor=new EventEmitter(); monitor.getSystemIdleTime=()=>0; monitor.getSystemIdleState=()=> 'active';
+  let tick, wall=Date.now(), mono=100; const first=deferred(); let query=()=>first.promise;
   const tracker=new ActiveWindowTracker(store,()=>true,{
     monitor, readActiveWindow:()=>query(), setInterval:fn=>{tick=fn; return 1;}, clearInterval:()=>{},
+    now:()=>wall, monotonicNow:()=>mono,
   });
   tracker.start(); const stale=tick(); tracker.stop();
   first.resolve({owner:{name:'Terminal'}}); await stale;
   const today=new Date(); const day=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
   assert.deepEqual(store.getEventsForDate(day),[]);
-  query=async()=>({owner:{name:'Terminal'}}); tracker.start(); await tick(); tracker.stop();
+  query=async()=>({owner:{name:'Terminal'}}); tracker.start(); await tick(); wall+=5000; mono+=5000; await tick(); tracker.stop();
   assert.equal(store.getEventsForDate(day).length,1);
-  tracker.start(); await tick(); tracker.stop(); assert.equal(store.getEventsForDate(day).length,2);
+  wall+=60_000; mono+=60_000; tracker.start(); await tick(); wall+=5000; mono+=5000; await tick(); tracker.stop();
+  assert.deepEqual(store.getEventsForDate(day).map(e=>[e.eventType,e.durationMs]), [['active',5000],['active',5000]]);
   assert.equal(monitor.listenerCount('lock-screen'),0);
 });
 

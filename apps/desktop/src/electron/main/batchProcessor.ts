@@ -5,7 +5,7 @@ import type { SQLiteStore } from './sqliteStore';
 import type { SyncEngine } from '@cognitrack/sync-engine';
 import type { ActiveWindowTracker } from './activeWindowTracker';
 import { getTodayDateString } from './utils';
-import { extractBreakEvents } from './breakExtractor';
+import { extractBreakEvents, getObservedBreaks } from './breakExtractor';
 
 /**
  * BatchProcessor
@@ -36,7 +36,7 @@ export function persistBatch(
   tracker?: ActiveWindowTracker | null,
   date = getTodayDateString(),
 ): boolean {
-  const rawEvents: AppEvent[] = store.getEventsForDate(date);
+  const rawEvents = store.getEventsForDate(date);
 
   if (rawEvents.length === 0) {
     console.log(`[batch] No events for ${date}, skipping`);
@@ -44,21 +44,34 @@ export function persistBatch(
   }
 
   // ── Run the shared cognitive state machine ─────────────────────────────────────
-  const report = calculateCognitiveDebt(rawEvents);
+  // Local observation spans are not cognitive switches. Feed only real
+  // transitions and confirmed breaks to the unchanged shared engine.
+  const cognitiveEvents: AppEvent[] = rawEvents.flatMap(event =>
+    event.eventType === 'switch' || event.eventType === 'break'
+      ? [{ ...event, eventType: event.eventType }] : []);
+  for (const span of getObservedBreaks(rawEvents)) {
+    cognitiveEvents.push({ id: `idle-${span.start}`, timestamp: span.start, appId: 'idle', category: 'productive',
+      eventType: 'break', durationMs: span.end - span.start, deviceType: 'desktop' });
+  }
+  const report = calculateCognitiveDebt(cognitiveEvents);
 
   // ── Compute category breakdown (total durationMs per category) ────────────
   const durationByCategory: Record<string, number> = {};
   let totalFocusedMs = 0;
 
+  // Legacy days contain only switch rows with a historically misattributed
+  // duration. Preserve their best-effort totals on replay. Once sampled spans
+  // exist, count measured active spans only (never mix old guesses into them).
+  const sampled = rawEvents.some(e => e.eventType === 'active' || e.eventType === 'idle-span');
   for (const e of rawEvents) {
-    if (e.eventType !== 'switch') continue;
+    if (e.eventType !== (sampled ? 'active' : 'switch')) continue;
     durationByCategory[e.category] = (durationByCategory[e.category] ?? 0) + e.durationMs;
     if (e.category === 'productive' || e.category === 'tools') {
       totalFocusedMs += e.durationMs;
     }
   }
 
-  const totalDuration = Object.values(durationByCategory).reduce((a, b) => a + b, 0) || 1;
+  const totalDuration = Object.values(durationByCategory).reduce((a, b) => a + b, 0);
 
   // Use shared calculateCategoryPercentages for cross-platform parity (ENG-15).
   // This ensures identical results on phone, desktop, and Cloud Functions.
@@ -78,6 +91,8 @@ export function persistBatch(
 
   const switchEvents     = rawEvents.filter(e => e.eventType === 'switch');
   const totalSwitches    = switchEvents.length;
+  const hourlySwitches = Array<number>(24).fill(0);
+  for (const event of switchEvents) hourlySwitches[new Date(event.timestamp).getHours()]!++;
   const totalFocusedTime = totalFocusedMs / 3_600_000; // ms → hours
 
   // PEAK VELOCITY FIX: O(n) two-pointer 5-minute sliding window.
@@ -95,21 +110,8 @@ export function persistBatch(
     if (rate > switchVelocityPeak) switchVelocityPeak = rate;
   }
 
-  // ── Extract break events from idle markers in today's event stream ────────
+  // Only measured idle spans form break records; no wall-clock extrapolation.
   const break_events = extractBreakEvents(rawEvents, report.hourlyDebt);
-
-  // ── Validate break_events structure ────────────────────────────────────────
-  // F-11 FIX: Ensure break_events array is valid and log if unexpectedly empty
-  // when idle events exist (indicating a gap in break extraction logic).
-  const hasIdleEvents = rawEvents.some(e => e.eventType === 'idle');
-  if (hasIdleEvents && break_events.length === 0) {
-    console.warn(`[batch] ${date}: Idle events present but no break_events extracted — check extractBreakEvents logic`);
-  }
-  for (const brk of break_events) {
-    if (!brk.start_time || !brk.end_time || typeof brk.duration_minutes !== 'number' || brk.duration_minutes <= 0) {
-      console.error(`[batch] ${date}: Invalid break_event detected:`, brk);
-    }
-  }
 
   // ── Build Firestore payload (11 scalars, zero raw data) ───────────────────
   const payload: DesktopSyncPayload = {
@@ -130,8 +132,8 @@ export function persistBatch(
     // Required by AgentPayload base type
     date: date,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    hourlySwitches: Array(24).fill(0), // Will be populated from switch events
-    totalTimeMs: totalSwitches * 300000, // Rough estimate: 5 min per switch
+    hourlySwitches,
+    totalTimeMs: totalDuration,
     categoryBreakdown: desktopCategoryBreakdown, // Use shared calculated breakdown (ENG-15)
   };
 
@@ -147,6 +149,8 @@ export function persistBatch(
     wmCapacityRemaining: report.wmCapacityRemaining,
     residueAtEOD:        report.residueAtEOD,
     totalSwitches,
+    totalTimeMs: totalDuration,
+    hourlySwitches: JSON.stringify(hourlySwitches),
     totalFocusedTime,
     switchVelocityPeak,
     peakLoadHour:        report.peakLoadHour,
@@ -189,5 +193,21 @@ export async function processBatch(
 ): Promise<void> {
   if (persistBatch(store, syncEngine, userId, deviceId, publishStats, tracker, date)) {
     await syncEngine.flush();
+  }
+}
+
+/** Snapshot every changed local date before any network wait, including a late
+ * previous-day span. The tray displays today only, never a historical batch. */
+export function persistDirtyBatches(
+  store: SQLiteStore,
+  syncEngine: SyncEngine,
+  userId: string,
+  deviceId: string,
+  publishStats?: (stats: TrayStats) => void,
+  tracker?: ActiveWindowTracker,
+): void {
+  const today = getTodayDateString();
+  for (const date of store.getUnprocessedEventDates()) {
+    persistBatch(store, syncEngine, userId, deviceId, date === today ? publishStats : undefined, tracker, date);
   }
 }

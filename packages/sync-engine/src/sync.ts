@@ -128,6 +128,26 @@ export class SyncEngine {
   triggerSync() { if (this.disposed || !this.isOnline || !this.getOnlineStatus()) return; this.debouncedSync.trigger(); }
   setOnline(o: boolean) { if (this.disposed) return; this.isOnline = o; if (o) { if (!this.isSyncing) { this.requeueStuckSyncingRows(); this.resetFailedRows(); } this.triggerSync(); } }
 
+  /** A flush may have taken its pending list before another daily snapshot
+   * was enqueued. Claim only the exact serialized revision we intend to send. */
+  private claimRevision(row: QueueRow): boolean {
+    return this.db.prepare(`UPDATE sync_queue SET status='syncing', updated_at=?
+      WHERE user_id=? AND date=? AND status='pending' AND payload_json=?`)
+      .run(Date.now(), row.user_id, row.date, row.payload_json).changes === 1;
+  }
+
+  /** A newer snapshot can replace payload_json while the older request is
+   * pending. Never acknowledge or back off that newer payload based on the
+   * older request. Requeue it for the next iteration instead. */
+  private stillOwnsRevision(row: QueueRow): boolean {
+    const superseded = this.db.prepare(`UPDATE sync_queue SET status='pending', retry_count=0,
+      next_retry_at=NULL, updated_at=? WHERE user_id=? AND date=? AND status='syncing' AND payload_json<>?`)
+      .run(Date.now(), row.user_id, row.date, row.payload_json).changes;
+    if (superseded) return false;
+    const current = this.getRow(row.user_id, row.date);
+    return current?.status === 'syncing' && current.payload_json === row.payload_json;
+  }
+
   async flushQueue(): Promise<void> {
     const canFlush = () => !this.disposed && this.isOnline && this.getOnlineStatus();
     if (!canFlush() || this.isSyncing) return;
@@ -139,7 +159,7 @@ export class SyncEngine {
         if (!pending.length) break;
         for (const row of pending) {
           if (!canFlush() || Date.now() - started > this.opts.maxFlushDurationMs) return;
-          this.markSyncingRow(row.user_id, row.date);
+          if (!this.claimRevision(row)) continue;
           try {
             const payload = JSON.parse(row.payload_json);
             if (payload.userId !== row.user_id || payload.date !== row.date) {
@@ -149,10 +169,10 @@ export class SyncEngine {
             // Disposal can close this connection while the network request is in flight.
             // Leave a syncing row for startup recovery rather than acknowledge it late.
             if (this.disposed) return;
-            this.markSyncedRow(row.user_id, row.date);
+            if (this.stillOwnsRevision(row)) this.markSyncedRow(row.user_id, row.date);
           } catch (error) {
             if (this.disposed) return;
-            this.incRetryRow(row.user_id, row.date, error instanceof Error ? error.message : String(error));
+            if (this.stillOwnsRevision(row)) this.incRetryRow(row.user_id, row.date, error instanceof Error ? error.message : String(error));
           }
         }
       }
