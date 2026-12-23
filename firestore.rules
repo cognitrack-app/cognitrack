@@ -53,24 +53,15 @@ service cloud.firestore {
         && (!('desktopSessions' in request.resource.data)
             || request.resource.data.desktopSessions is map);
 
-      // Update: only allow changes to cloud-write fields and specific client fields
+      // Update: allow source fields only. Merge outputs are server-owned.
       allow update: if request.auth != null
         && request.auth.uid == uid
+        && request.resource.data.userId == uid
+        && request.resource.data.date == date
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'userId', 'deviceId', 'date', 'timezone',
           'phoneMetrics', 'phoneMetricsByDevice', 'desktopSessions',
-          'deletedAt', 'updatedAt',
-          // Cloud-write fields written by mergeAgentData Cloud Function
-          'combinedLoad',
-          'dualFragmentation',
-          'phoneHighLoadOverlapHours',
-          'combinedSwitchesTotal',
-          'combinedSwitchVelocityPeak',
-          'combinedHourlyLoad',
-          'lastMergeRun',
-          'devicesProcessed',
-          'devicesSkipped',
-          'mergeErrors',
+          'deletedAt', 'updatedAt'
         ])
         && (!('phoneMetrics' in request.resource.data)
             || request.resource.data.phoneMetrics is map)

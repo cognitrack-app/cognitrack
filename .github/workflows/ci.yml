@@ -39,6 +39,22 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:all
       - run: pnpm test
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Derived day persistence and rules smoke
+        timeout-minutes: 8
+        run: >-
+          npm exec --yes --package=firebase-tools@15.12.0 --
+          firebase emulators:exec --project demo-cognitrack --only auth,firestore
+          "node scripts/smoke-derived-day-emulator.cjs && node scripts/smoke-phone-schema-emulator.cjs"
+      - name: Actual Firestore trigger smoke
+        timeout-minutes: 8
+        run: >-
+          npm exec --yes --package=firebase-tools@15.12.0 --
+          firebase emulators:exec --project demo-cognitrack --only auth,firestore,functions
+          "node scripts/smoke-derived-trigger-emulator.cjs"
 
   desktop-startup:
     name: Electron startup smoke (macOS)
