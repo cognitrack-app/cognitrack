@@ -1,110 +1,94 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for coding agents working in `cognitrack-app/cognitrack`.
 
-## Project Structure
+## Repository Layout
 
-This is a monorepo for CogniTrack, a neuroscience-grounded personal informatics system that measures cognitive load and dual-device fragmentation.
+This is a **pnpm 9 / Node 22** monorepo. Mobile does **not** live here — it is the sibling Flutter repo `cognitrack-mobile`.
 
-### Key Directories
-- `apps/` - Main applications (web, mobile, desktop)
-- `packages/` - Shared libraries
-- `functions/` - Firebase Cloud Functions
-- `docs/` - Documentation
+```text
+cognitrack/
+├── apps/
+│   ├── desktop/              # Electron 30 + React 18 tray agent (Windows x64 packaging configured)
+│   └── browser-extension/    # MV3 opt-in tab-switch extension (Chrome-family, loopback only)
+├── packages/
+│   ├── shared/               # Cognitive engine, types, constants, derived read model, timeline & clock contracts
+│   ├── api-client/           # Firebase Auth/Firestore client wrapper (auth, device, sessions)
+│   └── sync-engine/          # SQLite-backed offline SyncQueue, SyncEngine, heartbeat
+├── functions/                # Firebase Cloud Functions v2 (Node 22, TypeScript)
+├── scripts/                  # Fixture generation & Auth/Firestore/Functions emulator smoke scripts
+├── docs/                     # Active Phase 5 contracts & verification docs
+├── firestore.rules           # UID-scoped rules; server-owned derived/rollup docs are read-only
+├── firestore.indexes.json
+└── firebase.json             # Region eur3 DB, emulators (auth 9099, fn 5001, fs 8080, ui 4000)
+```
 
-### Stack
-TypeScript, React Native (Expo), Electron, Node.js, Firebase (Firestore + Cloud Functions), SQLite
+> Do not reference `apps/mobile`, `apps/web`, `apps/desktop-mac`, `apps/desktop-windows`, `packages/cognitive-engine`, or the archived standalone `cognitrack-desktop` repo — none are active here.
 
-## Key Components
+## Architecture & Data Flow
 
-### Shared Package (@cognitrack/shared)
-The core cognitive engine is in the shared package, which provides:
-- Cognitive load engine (`cognitiveEngine.ts`)
-- Fragmentation algorithm (`fragmentation.ts`)
-- App normalization (`appNormalizer.ts`)
-- Residue decay calculations (`residueDecay.ts`)
-- Velocity multipliers (`velocityMultiplier.ts`)
-- Date utilities (`dateUtils.ts`)
-- Constants and types
+```mermaid
+flowchart LR
+  AW["activeWindowTracker (5s)"] --> DB["Account SQLite"]
+  EX["MV3 Extension (127.0.0.1)"] -->|"paired"| AW
+  DB --> BP["batchProcessor (4c.1)"]
+  BP --> SQ["SyncQueue / SyncEngine"]
+  SQ -->|"users/{uid}/sessions/{date}"| FS["Firestore"]
+  FS -->|"onDocumentWritten"| MG["mergeAgentData"]
+  CFG["users/{uid}/config/preferences"] -->|"onDocumentWritten"| RP["refreshDerivedOnPreferences"]
+  MG --> DV["users/{uid}/derived/{date} (4b.1)"]
+  RP --> DV
+  DV --> IPC["ipcHandlers (sync:pullDerivedMetrics)"]
+```
 
-### Applications
-- `apps/mobile` - Expo React Native app (iOS + Android phone agent)
-- `apps/desktop` - Cross-platform Electron desktop agent (macOS + Windows, single codebase)
+- **Account isolation:** Main process owns Firebase auth (`accounts.ts`, `firebaseAuthBackend.ts`). Renderer UIDs alone cannot enable tracking or writes. Storage lives under `userData/accounts-v1/<sha256(uid, installationId)>/` (`cognitrack.db`, `sync-queue.db`); `installation-id-v1.txt` is a random 32-byte hex ID.
+- **Model & schema versions:**
+  - `COGNITIVE_MODEL_VERSION = '4c.1'` (`packages/shared/src/constants.ts`) — heuristic scoring, single elapsed-time residue decay, no elapsed-gap focus reward.
+  - `SYNC_PAYLOAD_SCHEMA_VERSION = 2`.
+  - Derived read model `formula_version = '4b.1'` (`packages/shared/src/derivedReadModel.ts`) — missing/unavailable values are `null`, never fabricated zeros.
+- **Timeline / provenance modules (not yet wired to live writers or transport):**
+  - `packages/shared/src/metrics/activityTimeline.ts` — Phase 5A v1 UTC-window snapshot contract & bounds math.
+  - `packages/shared/src/metrics/clockProvenance.ts` & `observationQualification.ts` — Phase 5B.2 clock-era & observation qualification (mirrored in `cognitrack-mobile`).
+  - `apps/desktop/src/electron/main/activitySnapshotJournal.ts` — Phase 5B.1 SQLite `activity_snapshots` table (schema ready, no production writer yet).
 
-> ⚠️ **Desktop agent note:** There is no `apps/desktop-mac/` or `apps/desktop-windows/` — those folders exist as empty placeholders from the v6 architecture spec but have NOT been filled. All desktop code lives in `apps/desktop/`. A standalone `cognitrack-desktop` repo previously existed and is now archived — it is stale and should never be referenced.
+## Key Files
 
-### Backend
-- `functions/` - Firebase Cloud Functions for:
-  - Device registration (`registerDevice.ts`)
-  - Data cleanup (`cleanup.ts`)
-  - Data merging (`merge.ts`)
-  - Weekly rollups (`weeklyRollup.ts`)
+- **Shared (`packages/shared/src/`):** `cognitiveEngine.ts`, `constants.ts`, `types.ts`, `appNormalizer.ts`, `fragmentation.ts`, `residueDecay.ts`, `velocityMultiplier.ts`, `dateUtils.ts`, `phoneMetricsResolution.ts`, `derivedReadModel.ts`, `syncUtils.ts`, `metrics/{activityTimeline,categoryPct,clockProvenance,observationQualification,overlap}.ts`, `sync/{debounce,heartbeat,online,queue,timezone}.ts`.
+- **Cloud Functions (`functions/src/index.ts`):**
+  - Triggers (`merge.ts`): `mergeAgentData`, `refreshDerivedOnPreferences`
+  - Scheduled: `weeklyRollup` (`weeklyRollup.ts`), `cleanupOldSessions` (`cleanup.ts`), `calibrateBaselines` (`calibrateBaselines.ts`)
+  - Auth/user/callables: `initUser` (`initUser.ts`), `registerDevice` (`registerDevice.ts`), `seedProtocols` (`seedProtocols.ts`), `logProtocolSession` (`logProtocolSession.ts`)
+  - Helpers (not deployed triggers): `daySources.ts`, `derivations.ts`, `cache.ts` (`invalidateDerivedCache`, `getDerivedCache`, `setDerivedCache`)
 
-## Development Commands
+## Commands
 
-- `pnpm dev:mobile` - Start mobile app
-- `pnpm dev:desktop` - Start desktop app (Electron + Vite dev server)
-- `pnpm dev:functions` - Watch and build Cloud Functions
-- `pnpm build:shared` - Build shared package (always run this first)
-- `pnpm build:functions` - Build functions
-- `pnpm build:all` - Build everything
-- `pnpm emulators` - Start Firebase emulators
-- `pnpm deploy:functions` - Deploy functions
-- `pnpm deploy:firestore` - Deploy Firestore rules
-- `pnpm deploy:all` - Deploy everything
+Run from repo root (Node `>=22 <23`, pnpm `>=9 <10`):
 
-## Architecture Overview
+| Command | Action |
+|---|---|
+| `pnpm build:shared` | Build `@cognitrack/shared` (always run first) |
+| `pnpm build:core` | Build `shared`, `api-client`, and `sync-engine` |
+| `pnpm build:functions` | Build `shared` and `functions` |
+| `pnpm build:all` | Build core, `functions`, and `@cognitrack/desktop` |
+| `pnpm test` | Build core, then run Jest (`shared`), `api-client`, `sync-engine`, Vitest (`functions`), and desktop `test:account` |
+| `pnpm dev:desktop` | Build core and start `@cognitrack/desktop` dev mode (rebuilds native SQLite for Electron) |
+| `pnpm dev:functions` | Watch-compile Cloud Functions |
+| `pnpm emulators` | Start Firebase emulators (Auth, Functions, Firestore, UI) |
+| `pnpm deploy:functions` | `firebase deploy --only functions` |
+| `pnpm deploy:firestore` | `firebase deploy --only firestore` |
 
-The system uses a multi-agent architecture where each device runs an agent that:
-1. Collects raw events locally (app switches, pickups, idle periods)
-2. Processes them through the shared cognitive engine
-3. Stores events in local SQLite (7-day TTL)
-4. Syncs computed daily metrics to Firestore
+CI contract check (from `.github/workflows/ci.yml`):
+- `node scripts/generate-derived-fixture.cjs | diff -u scripts/fixtures/derived-day-v4b.json -`
+- Emulator smokes run against `--project demo-cognitrack` (`scripts/smoke-derived-day-emulator.cjs`, `scripts/smoke-phone-schema-emulator.cjs`, `scripts/smoke-derived-trigger-emulator.cjs`).
 
-### Cognitive Engine Implementation
+> Run `pnpm test` (Node ABI) **before** `pnpm --filter @cognitrack/desktop rebuild-natives` (Electron ABI).
 
-The cognitive engine in `cognitiveEngine.ts` implements a state machine model with:
-- Working memory that depletes on context switches and recovers during breaks
-- Attention residue that accumulates from context switches and decays over time
-- Focus depth that builds during sustained focus periods
-- Asymmetric context distance matrix that weights different app category switches differently
-- Velocity multipliers that adjust switch costs based on switch frequency
-- Daily debt calculation that normalizes to 0-100 scale
+## Safety Rules
 
-### Data Flow
-
-1. Raw events are collected locally on each device
-2. Events are processed through the cognitive engine to compute:
-   - Cognitive debt and load percentage
-   - Working memory capacity remaining
-   - Residue at end of day
-   - Hourly debt distribution
-   - Peak load hour
-3. Computed metrics are stored locally and synced to Firestore
-4. Fragmentation score is computed by combining phone and desktop hourly debt data
-5. Weekly rollups aggregate daily metrics for long-term analysis
-
-### Fragmentation Algorithm
-
-The fragmentation algorithm in `fragmentation.ts` computes dual-device fragmentation by:
-- Identifying hours where both devices were simultaneously active above thresholds (phone > 20%, desktop > 30%)
-- Counting dual-active hours to produce a fragmentation score (0-24)
-- Tracking peak overlap hour for detailed analysis
-
-## Sync Engine
-
-The sync engine (`packages/sync-engine`) handles local queuing and synchronization of cognitive metrics:
-- Uses SQLite database for local storage
-- Implements SyncEngine class with methods for pushing items to queue and flushing the queue
-- Implements SyncQueue class for database operations
-- Manages queue status tracking (pending, syncing, synced, failed)
-- Handles sync failures gracefully with error tracking
-
-## Permissions & Safety Rules
-
-- NEVER run `rm -rf` without explicit confirmation
-- NEVER run `firebase deploy` without specifying `--only` flag
-- NEVER modify `firestore.rules` or `firebase.json` without showing the diff first
-- NEVER commit with `git commit -a` — always show staged files first
-- Always run `pnpm build:shared` before building any app package
-- Always run the emulators locally before any deploy
+- NEVER run `rm -rf` without explicit confirmation.
+- NEVER run `firebase deploy` without specifying `--only`.
+- NEVER modify `firestore.rules` or `firebase.json` without showing the diff first.
+- NEVER commit with `git commit -a` — always show staged files first.
+- Always run `pnpm build:shared` (or `pnpm build:core`) before building downstream packages.
+- Always test rules/functions against local emulators before any deploy.
+- Never commit `.env` files, real Firebase credentials, or plaintext timeline uploads.
