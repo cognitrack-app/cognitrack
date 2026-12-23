@@ -1,12 +1,13 @@
 // Load build-generated settings before Firebase-dependent imports.
 import './electron/main/loadFirebaseConfig';
 import path from 'node:path';
-import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, net, dialog, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, net, dialog, clipboard, type IpcMainInvokeEvent } from 'electron';
 import { onAuthChange, registerDevice, writeDesktopSession } from '@cognitrack/api-client';
 import { AccountController, AccountLease, openAccountStorage } from './electron/main/accounts';
 import { firebaseAuthBackend } from './electron/main/firebaseAuthBackend';
 import { registerIpcHandlers } from './electron/main/ipcHandlers';
 import { ActiveWindowTracker } from './electron/main/activeWindowTracker';
+import { BrowserBridge } from './electron/main/browserBridge';
 import { getDeviceId } from './electron/main/deviceId';
 import { persistDirtyBatches } from './electron/main/batchProcessor';
 import { ensureAccessibilityPermission } from './electron/main/macPermissions';
@@ -29,6 +30,7 @@ function refreshTray(): void { tray?.setContextMenu(buildTrayMenu()); }
 
 interface DesktopRuntime extends ReturnType<typeof openAccountStorage> {
   tracker: ActiveWindowTracker;
+  browserBridge: BrowserBridge;
   canTrack(): boolean;
   stopBackground(): void;
 }
@@ -42,19 +44,22 @@ function publishStats(lease: AccountLease, stats: TrayStats): void {
 function createRuntime(profile: string, lease: AccountLease): DesktopRuntime {
   const storage = openAccountStorage(profile, lease, { online: () => net.isOnline(), writeSession: writeDesktopSession });
   const tracker = new ActiveWindowTracker(storage.store, () => lease.isCurrent() && !shutdownInProgress);
+  const browserBridge = new BrowserBridge(() => lease.isCurrent() && !shutdownInProgress,
+    (event, authorized) => tracker.recordBrowserObservation(event, authorized), () => tracker.resetBrowserCapture());
   let permitted = false;
   let stopBatch: (() => void) | undefined;
   let heartbeat: HeartbeatSync | undefined;
   const runtime: DesktopRuntime = {
-    ...storage, tracker,
+    ...storage, tracker, browserBridge,
     canTrack: () => permitted && lease.isCurrent() && !shutdownInProgress,
-    stopBackground() { tracker.stop(); stopBatch?.(); heartbeat?.stop(); },
+    stopBackground() { browserBridge.close(); tracker.stop(); stopBatch?.(); heartbeat?.stop(); },
     close() { lease.revoke(); runtime.stopBackground(); storage.close(); },
   };
   // Start only once the controller has published this verified account. No
   // network promise can delay retirement or start a tracker after logout.
   queueMicrotask(() => {
     if (!lease.isCurrent() || shutdownInProgress) return;
+    void browserBridge.start().then(refreshTray).catch(() => { browserBridge.close(); console.warn('[browser] Local pairing service unavailable'); });
     storage.sync.engine.setOnline(net.isOnline());
     stopBatch = scheduleAdaptiveBatch(runtime);
     heartbeat = HeartbeatSync.create({
@@ -268,6 +273,17 @@ function buildTrayMenu(): Menu {
         else if (current?.canTrack()) current.tracker.start();
         refreshTray();
       },
+    },
+    {
+      label: 'Copy browser pairing code', enabled: Boolean(owner?.browserBridge.isReady()),
+      click: () => {
+        const code = accounts?.current?.browserBridge.createPairingCode();
+        if (code) clipboard.writeText(code);
+      },
+    },
+    {
+      label: 'Disconnect browser extensions', enabled: Boolean(owner?.browserBridge.isReady()),
+      click: () => accounts?.current?.browserBridge.disconnectAll(),
     },
     {
       label: 'Sign Out', enabled: Boolean(owner),
