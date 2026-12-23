@@ -32,7 +32,11 @@ test('focused tab changes count once, separate from app switches and without ext
   assert.equal(p.hourlySwitches[9],3);assert.equal(p.hourlyTabSwitches[9],2);assert.equal(p.switchVelocityPeak,0.6);
   const {calculateCognitiveDebt,normalizeAppId,resolveCategory}=require('@cognitrack/shared');
   const expectedEvents=[[1000,'Google Chrome'],[2000,'Google Chrome'],[5000,'Code']].map(([offset,name])=>{
-    const appId=normalizeAppId(name,process.platform);
+    // Mirror activeWindowTracker.ts: the tracker maps every non-win32 host
+    // (macOS AND the ubuntu CI runner) to 'darwin', so raw process.platform
+    // ('linux' on CI) would fall through normalizeAppId to the iOS branch
+    // and produce ios.unknown.* ids with wrong categories/costs.
+    const appId=normalizeAppId(name,process.platform==='win32'?'win32':'darwin');
     return {id:`expected-${offset}`,timestamp:start+offset,appId,category:resolveCategory(appId),eventType:'switch',durationMs:0,deviceType:'desktop'};
   });
   const expected=calculateCognitiveDebt(expectedEvents);

@@ -18,11 +18,15 @@ import {
 import type { SessionDocument, StoredPhoneSyncPayload } from '../src/types';
 
 function makePayload(lastUpdated: string | undefined, marker: string) {
+  // Structurally valid payload (Phase 3D review hardening: the resolver
+  // rejects malformed candidates that lack required fields).
   return {
+    date: '2026-12-23',
     deviceId: `device-${marker}`,
     platform: 'android',
     lastUpdated,
-    // Minimal shape — the resolver only reads lastUpdated.
+    hourlyLoad: Array(24).fill(0),
+    cognitiveLoadPct: 10,
     totalSwitches: marker.length,
   } as unknown as StoredPhoneSyncPayload;
 }
@@ -104,6 +108,47 @@ describe('resolvePhoneMetrics', () => {
       } as Record<string, StoredPhoneSyncPayload>,
     });
     expect(resolvePhoneMetrics(s)).toBe(good);
+  });
+
+  test('REVIEW FIX: future-dated bogus entry cannot outbid valid devices',
+    () => {
+      // Reviewer repro: { bogus: { lastUpdated: '2099-…' } } is a Map with a
+      // parseable timestamp — without structural validation it beat both
+      // valid phones and starved the merge pipeline.
+      const phoneA = makePayload('2026-12-23T08:00:00Z', 'a');
+      const phoneB = makePayload('2026-12-23T09:00:00Z', 'b');
+      const bogus = { lastUpdated: '2099-12-23T10:00:00Z' };
+      const s = session({
+        phoneMetricsByDevice: {
+          devA: phoneA,
+          devB: phoneB,
+          bogus: bogus as unknown as StoredPhoneSyncPayload,
+        },
+      });
+      expect(resolvePhoneMetrics(s)).toBe(phoneB);
+    });
+
+  test('malformed legacy mirror does not shadow a valid device entry', () => {
+    const good = makePayload('2026-12-23T09:00:00Z', 'good');
+    const broken = {
+      ...makePayload('2026-12-23T12:00:00Z', 'broken'),
+      hourlyLoad: 'not-an-array',
+    };
+    const s = session({
+      phoneMetrics: broken as unknown as StoredPhoneSyncPayload,
+      phoneMetricsByDevice: { dev1: good },
+    });
+    expect(resolvePhoneMetrics(s)).toBe(good);
+  });
+
+  test('all candidates malformed → undefined (never a guess)', () => {
+    const s = session({
+      phoneMetrics: { lastUpdated: '2099-01-01T00:00:00Z' } as unknown as StoredPhoneSyncPayload,
+      phoneMetricsByDevice: {
+        bogus: { lastUpdated: '2098-01-01T00:00:00Z' } as unknown as StoredPhoneSyncPayload,
+      },
+    });
+    expect(resolvePhoneMetrics(s)).toBeUndefined();
   });
 
   test('empty map with no legacy → undefined', () => {

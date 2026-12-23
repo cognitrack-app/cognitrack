@@ -24,6 +24,14 @@ interface LogProtocolSessionRequest {
   duration_completed_sec: number;   // seconds actually spent (< full duration if abandoned)
   debt_before:            number;   // cognitive debt % at tap time — client sends this
   date:                   string;   // YYYY-MM-DD
+  /**
+   * Phase 3D.5 (optional): the calling installation's device ID. When
+   * present, the completed-protocol break event is ALSO injected into
+   * phoneMetricsByDevice.{deviceId}.break_events so protocol breaks stay
+   * visible no matter which phone payload the resolver selects. Omitted by
+   * legacy clients — the legacy phoneMetrics injection below still applies.
+   */
+  device_id?:             string;
 }
 
 export const logProtocolSession = onCall(
@@ -86,17 +94,34 @@ export const logProtocolSession = onCall(
       // Merge into /sessions/{date}.phoneMetrics.break_events
       // (phone is used as the canonical break event source for the
       // derivations pipeline — desktop breaks are merged in derivations.ts)
+      //
+      // Phase 3D.5: when the client identifies its installation, also inject
+      // into the device-scoped entry. resolvePhoneMetrics() may select the
+      // map entry over the legacy mirror (newer lastUpdated), which would
+      // otherwise drop protocol breaks from the resolved view. If the device
+      // entry does not exist yet, the merge creates a break_events-only
+      // partial entry — resolvePhoneMetrics() structurally validates
+      // candidates, so partials are ignored rather than corrupting metrics;
+      // the next real agent sync overwrites the entry with a full payload.
+      const update: Record<string, unknown> = {
+        phoneMetrics: {
+          break_events: FieldValue.arrayUnion(breakEvent),
+        },
+      };
+      if (data.device_id && typeof data.device_id === 'string') {
+        // Mirror the client-side sanitizeFirestoreKey: Firestore map keys
+        // must not contain . / [ ].
+        const deviceKey = data.device_id.replace(/[./[\]]/g, '_');
+        update.phoneMetricsByDevice = {
+          [deviceKey]: {
+            break_events: FieldValue.arrayUnion(breakEvent),
+          },
+        };
+      }
       await db
         .collection('users').doc(uid)
         .collection('sessions').doc(data.date)
-        .set(
-          {
-            phoneMetrics: {
-              break_events: FieldValue.arrayUnion(breakEvent),
-            },
-          },
-          { merge: true }
-        );
+        .set(update, { merge: true });
     }
 
     return { success: true, session_id: sessionRef.id };

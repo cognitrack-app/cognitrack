@@ -39,6 +39,33 @@ function isPayloadObject(v: unknown): v is AnyPhonePayload {
 }
 
 /**
+ * Structural validation (Phase 3D review hardening).
+ *
+ * A bare `{ lastUpdated: '2099-…' }` object is a Map and parses as a
+ * timestamp — without validation it would outbid every valid device entry
+ * and starve the merge pipeline. Candidates must carry the fields the
+ * downstream merge/derivations actually require; anything malformed is
+ * ignored (the session then falls back to the next-best valid candidate,
+ * or to undefined).
+ */
+function isValidPhonePayload(v: unknown): v is StoredPhoneSyncPayload {
+  if (!isPayloadObject(v)) return false;
+  const p = v as Record<string, unknown>;
+  return (
+    typeof p.date === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(p.date) &&
+    typeof p.deviceId === 'string' &&
+    (p.deviceId as string).length > 0 &&
+    Array.isArray(p.hourlyLoad) &&
+    (p.hourlyLoad as unknown[]).length === 24 &&
+    typeof p.cognitiveLoadPct === 'number' &&
+    Number.isFinite(p.cognitiveLoadPct as number) &&
+    typeof p.totalSwitches === 'number' &&
+    Number.isFinite(p.totalSwitches as number)
+  );
+}
+
+/**
  * Resolve the authoritative phone metrics for a session document.
  * Returns undefined when the session carries no phone data at all.
  */
@@ -50,7 +77,7 @@ export function resolvePhoneMetrics(
   const candidates: AnyPhonePayload[] = [];
 
   // Legacy mirror first (tie-break preference, see header comment).
-  if (isPayloadObject(session.phoneMetrics)) {
+  if (isValidPhonePayload(session.phoneMetrics)) {
     candidates.push(session.phoneMetrics as AnyPhonePayload);
   }
 
@@ -58,7 +85,7 @@ export function resolvePhoneMetrics(
     .phoneMetricsByDevice;
   if (byDevice && typeof byDevice === 'object' && !Array.isArray(byDevice)) {
     for (const entry of Object.values(byDevice as Record<string, unknown>)) {
-      if (isPayloadObject(entry)) candidates.push(entry as AnyPhonePayload);
+      if (isValidPhonePayload(entry)) candidates.push(entry as AnyPhonePayload);
     }
   }
 
