@@ -68,6 +68,8 @@ function isValidPhonePayload(v: unknown, date: string, key?: string): v is Store
     'switchVelocityPeak', 'peakLoadHour'];
   if (!required.every(field => finiteNonNegative(p[field]))) return false;
   if ((p.cognitiveLoadPct as number) > 100 || (p.wmCapacityRemaining as number) > 100 ||
+      !Number.isSafeInteger(p.totalSwitches) || !Number.isSafeInteger(p.totalPickups) ||
+      (p.totalScreenTime as number) > 25 || (p.residueAtEOD as number) > 1 ||
       !Number.isInteger(p.peakLoadHour) || (p.peakLoadHour as number) > 23) return false;
   if (!isPayloadObject(p.categoryBreakdown)) return false;
   const categories = p.categoryBreakdown as Record<string, unknown>;

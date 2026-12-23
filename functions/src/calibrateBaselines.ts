@@ -17,7 +17,7 @@
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import type { SessionDocument, UserConfig } from '@cognitrack/shared';
-import { withResolvedPhoneMetrics } from '@cognitrack/shared';
+import { calibratedThresholds, summarizeDay } from './daySources';
 
 export const calibrateBaselines = onSchedule(
   { schedule: '30 3 * * *', timeZone: 'Europe/Copenhagen', region: 'us-central1' },
@@ -49,44 +49,12 @@ export const calibrateBaselines = onSchedule(
 
       if (sessionsSnap.size < 7) continue;
 
-      // Phase 3D.5: calibration must see the same authoritative phone
-      // payload the derivations pipeline uses (per-device map or legacy).
-      const sessions: SessionDocument[] = sessionsSnap.docs
-        .map(d => withResolvedPhoneMetrics(d.data() as SessionDocument));
-
-      // Average hourly switches across all days
-      const dailyAvgSwitches = sessions.map(s => {
-        const total = (s.phoneMetrics?.totalSwitches ?? 0) +
-          Object.values(s.desktopSessions ?? {}).reduce((sum, d) => sum + d.totalSwitches, 0);
-        // Divide by active hours (where combined load > 10%)
-        const combinedHourly: number[] = s.combinedHourlyLoad ??
-          (s.phoneMetrics?.hourlyLoad ?? Array(24).fill(0));
-        const activeHours = combinedHourly.filter(l => l > 10).length || 8;
-        return total / activeHours;
-      });
-
-      // Remove top/bottom 15% outliers
-      const sorted = [...dailyAvgSwitches].sort((a, b) => a - b);
-      const trim = Math.floor(sorted.length * 0.15);
-      const trimmed = sorted.slice(trim, sorted.length - trim);
-      const newBaseline = Math.round(
-        trimmed.reduce((a, b) => a + b, 0) / trimmed.length
-      );
-
-      // 75th percentile debt score
-      const debtScores = sessions
-        .map(s => s.combinedLoad ?? s.phoneMetrics?.cognitiveLoadPct ?? 0)
-        .sort((a, b) => a - b);
-      const p75idx = Math.floor(debtScores.length * 0.75);
-      const newDebtCritical = Math.round(debtScores[p75idx] ?? 70);
-
-      const updates: Partial<UserConfig> = {
-        switch_baseline: Math.max(20, newBaseline),
-        switch_critical_threshold: Math.min(120, Math.max(40, newBaseline * 2)),
-        cognitive_debt_critical_threshold: Math.max(50, Math.min(90, newDebtCritical)),
-        last_calibrated_at: new Date().toISOString(),
-      };
-
+      const summaries = sessionsSnap.docs
+        .filter(d => d.data().date === d.id)
+        .map(d => summarizeDay(d.data() as SessionDocument));
+      const thresholds = calibratedThresholds(summaries);
+      if (!thresholds) continue;
+      const updates = { ...thresholds, last_calibrated_at: new Date().toISOString() };
       await configRef.update(updates);
       console.log(
         `✅ Calibrated uid=${uid}: ` +

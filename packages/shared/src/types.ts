@@ -139,7 +139,7 @@ export interface BreakEvent {
 // An hour-bucket where switch velocity exceeded the user's critical threshold.
 export interface SwitchBreach {
   hour: number;               // 0–23
-  velocity: number;           // switches/min in that hour
+  velocity: number;           // observed switches in the wall-clock hour
   is_breach: boolean;
 }
 
@@ -178,7 +178,7 @@ export interface SessionDocument {
   // Combined switch stream across all devices — set by merge:
   combinedSwitchesTotal?: number;
   combinedSwitchVelocityPeak?: number;
-  combinedHourlyLoad?: number[];  // element-wise max(phone, desktop) per hour
+  combinedHourlyLoad?: number[];  // weighted local-hour load, [] if unavailable
   // In Firestore this is a server Timestamp; when serialized to JSON it becomes a string.
   // Consumers reading directly from Firestore SDK will get a Timestamp object with .toDate().
   lastMergeRun?: string | { toDate(): Date };
@@ -208,13 +208,13 @@ export interface UserConfig {
 }
 
 export interface RecoveryRadar {
-  /** Time off-screen vs sleep_target_hours. 0–1, higher = more rest. */
+  /** Legacy placeholder when sleep is not measured; see source_coverage. */
   sleep:     number;
   /** Focus minutes / 240 (4h = perfect). 0–1. */
   focus:     number;
   /** 1 - (wm_strain / 100). Inverted — higher = less strain. 0–1. */
   wm_strain: number;
-  /** Verified break minutes / (8h target). 0–1. */
+  /** Recorded qualifying break minutes / 240. 0–1, modeled. */
   recovery:  number;
   /** Circadian alignment: 1 - |peakHour - 14| / 12. 0–1. */
   circadian: number;
@@ -222,9 +222,30 @@ export interface RecoveryRadar {
 
 // ─── Derived Day Metrics (Firestore: /users/{uid}/derived/{date}) ─────────────
 // Computed by mergeAgentData Cloud Function after every session write.
-// This is the SINGLE document the UI reads for all dashboard fields.
+// Intended canonical read model; clients migrate to it in a subsequent module.
 export interface DerivedDayMetrics {
   date: string;
+  formula_version: string;
+  source_coverage: {
+    phone_device_id: string | null;
+    desktop_device_ids: string[];
+    skipped_desktop_ids: string[];
+    hourly_timezone: string | null;
+    hourly_switches_complete: boolean;
+    phone_active_hours: number | null;
+    desktop_active_device_hours: number | null;
+    observed_device_hours: number | null;
+    focus_device_minutes: number;
+    history_observed_dates: string[];
+    observed_source_count: number;
+    recorded_break_events_present: boolean;
+    sleep_measured: false;
+    simultaneous_use_measured: false;
+    high_load_overlap_available: boolean;
+    same_weekday_comparable: boolean;
+    phone_yesterday_comparable: boolean;
+    focus_history_comparable: boolean;
+  };
 
   // ── Cognitive Debt
   cognitive_debt_score_pct: number;
@@ -236,7 +257,7 @@ export interface DerivedDayMetrics {
 
   // ── Context Switches (COMBINED phone + desktop)
   context_switches_count_today: number;
-  context_switches_velocity_hourly: number[]; // 24-element, switches/hr per hour
+  context_switches_velocity_hourly: number[]; // 24 observed counts, or [] if unavailable
   context_switches_breaches: SwitchBreach[];
   context_switches_breach_count: number;
   context_switches_volatility_level: 'NORMAL' | 'ELEVATED' | 'HIGH_VOLATILITY';
@@ -250,7 +271,7 @@ export interface DerivedDayMetrics {
 
   // ── Device Pickups
   device_pickups_count_today: number;
-  device_pickups_vs_avg_label: 'Below avg' | 'Average' | 'Above avg';
+  device_pickups_vs_avg_label: 'Below avg' | 'Average' | 'Above avg' | 'Unavailable';
 
   // ── Attention Residue
   attention_residue_level: 'LOW' | 'MODERATE' | 'HIGH' | 'SEVERE';
@@ -269,12 +290,12 @@ export interface DerivedDayMetrics {
   focus_blocks_pct_change_vs_last_week: number;
 
   // ── Stress Peak
-  stress_peak_hour: number;                   // 0–23
+  stress_peak_hour: number | null;            // 0–23 or no peak
   stress_peak_vs_avg_label: string;
 
   // ── Recovery
   recovery_duration_minutes_today: number;
-  /** Sum of break_events.duration_minutes where efficiency_pct >= 40. */
+  /** Union minutes of recorded qualifying breaks, excluding inferred sleep. */
   recovery_verified_break_minutes: number;
   recovery_coefficient_by_period: {
     morning: number;
@@ -293,7 +314,7 @@ export interface DerivedDayMetrics {
   debt_arc_net_pts_delta: number;
 
   // ── Temporal Heatmap
-  heatmap_weekly: number[][];                 // [7][24] — 7 days x 24 hours
+  heatmap_weekly: { date: string; hourly_load: number[] | null }[]; // Firestore-safe rows
 
   // ── Recovery Radar (5 axes)
   recovery_radar: RecoveryRadar;

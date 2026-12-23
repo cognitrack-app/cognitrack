@@ -2,26 +2,24 @@
  * derivations.ts
  *
  * Pure functions that transform raw SessionDocuments + UserConfig into
- * DerivedDayMetrics — the single document the UI reads for every dashboard field.
+ * DerivedDayMetrics — the intended canonical server read model. Client adoption is a subsequent module.
  *
  * Called from mergeAgentData (real-time) and weeklyRollup (batch).
  * No Firestore imports here — this is pure computation.
  *
- * ENG-11: Accepts optional cached context parameter for runDerivedPass caching.
+ * Version 4a.1: starts with validated source snapshots, never cached aggregates.
  */
 
 import type {
   SessionDocument,
   UserConfig,
   DerivedDayMetrics,
-  BreakEvent,
   SwitchBreach,
   DebtArcAnnotation,
 } from '@cognitrack/shared';
 
 import { resolveSessionBreakEvents } from '@cognitrack/shared';
-
-const AWAKE_HOURS = 16;
+import { previousDate, recordedBreakMinutes, summarizeDay } from './daySources';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -34,173 +32,58 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
 }
 
-/**
- * Element-wise max of two 24-element arrays.
- * Used for combinedHourlyLoad = worst hour across phone + desktop.
- */
-function hourlyMax(a: number[], b: number[]): number[] {
-  return Array.from({ length: 24 }, (_, i) => Math.max(a[i] ?? 0, b[i] ?? 0));
-}
-
-/**
- * Element-wise sum capped at 100.
- * Used to combine phone switch velocity + desktop switch velocity per hour.
- */
-function hourlySum(a: number[], b: number[]): number[] {
-  return Array.from({ length: 24 }, (_, i) =>
-    clamp((a[i] ?? 0) + (b[i] ?? 0), 0, 100)
-  );
-}
-
-// ─── Cache Types (ENG-11) ─────────────────────────────────────────────────────────
-// Minimal session shape stored in cache — only fields actually used by derivations.
-// This avoids requiring all SessionDocument fields (platform, userId, etc.) in cache.
-
-export interface CachedSession {
-  date: string;
-  protocolBreakEvents?: BreakEvent[];
-  phoneMetrics?: {
-    hourlyLoad: number[];
-    cognitiveLoadPct: number;
-    cognitiveDebt?: number;  // Optional - cache may not store raw debt
-    residueAtEOD: number;
-    totalSwitches: number;
-    switchVelocityPeak: number;
-    totalScreenTime: number;
-    totalPickups: number;
-    peakLoadHour: number;
-    categoryBreakdown: {
-      productive: number;
-      tools: number;
-      social: number;
-      entertainment: number;
-      passiveWaste: number;
-    };
-    break_events: BreakEvent[];
-  };
-  desktopSessions?: Record<string, {
-    hourlyLoad: number[];
-    cognitiveLoadPct: number;
-    cognitiveDebt?: number;  // Optional - cache may not store raw debt
-    categoryBreakdown: {
-      productive: number;
-      tools: number;
-      social: number;
-      entertainment: number;
-      passiveWaste: number;
-    };
-    break_events: BreakEvent[];
-    totalSwitches: number;
-    switchVelocityPeak: number;
-    residueAtEOD: number;
-    totalFocusedTime: number;
-    peakLoadHour: number;
-  }>;
-  combinedLoad?: number;
-  combinedHourlyLoad?: number[];
-  carryover_debt_pts?: number;
-  carryover_residue?: number;
-}
-
-export interface CachedContext {
-  last7: CachedSession[];
-  config: UserConfig;
-}
-
 export function computeDerivedDayMetrics(
-  today: SessionDocument,
-  /** Last 7 days in DESCENDING order (index 0 = yesterday, index 6 = 7 days ago) */
+  rawToday: SessionDocument,
   last7: SessionDocument[],
   config: UserConfig,
-  /** Optional cached context from cache.ts for performance (ENG-11) */
-  cachedContext?: CachedContext
 ): DerivedDayMetrics {
-  // Determine which sessions to use: cached or fresh
-  // Use a local variable to avoid type issues (CachedSession[] vs SessionDocument[])
-  const sessionsToUse: SessionDocument[] = (cachedContext && isCacheValidForContext(cachedContext, last7))
-    ? (cachedContext.last7 as unknown as SessionDocument[])
-    : last7;
-  const configToUse = (cachedContext && isCacheValidForContext(cachedContext, last7))
-    ? cachedContext.config
-    : config;
-
-  const p = today.phoneMetrics;
-  const desktops = Object.values(today.desktopSessions ?? {});
-
-  // Pick primary desktop = most focused time
-  const primaryDesktop = desktops.length > 0
-    ? desktops.reduce((best, d) => d.totalFocusedTime > best.totalFocusedTime ? d : best)
-    : null;
-
-  // ── Phone-only safe fallbacks ──────────────────────────────────────────────
-  const phoneHourly: number[] = p?.hourlyLoad ?? Array(24).fill(0);
-  const desktopHourly: number[] = primaryDesktop?.hourlyLoad ?? Array(24).fill(0);
-
-  // ── Combined switch streams ────────────────────────────────────────────────
-  // Total switches = phone + ALL desktops (not just primary — user may dual-monitor)
-  const phoneSwitches = p?.totalSwitches ?? 0;
-  const desktopSwitches = desktops.reduce((s, d) => s + d.totalSwitches, 0);
-  const combinedSwitchesTotal = phoneSwitches + desktopSwitches;
-
-  const phoneVelocityPeak = p?.switchVelocityPeak ?? 0;
-  const desktopVelocityPeak = desktops.length > 0
-    ? Math.max(...desktops.map(d => d.switchVelocityPeak))
-    : 0;
-  // switchVelocityPeak from both agents is in switches/MIN (count in 5-min window ÷ 5).
-  // Store the raw value for the session fields, but convert to switches/HR for
-  // threshold comparisons — UserConfig.switch_critical_threshold is switches/hr.
-  const combinedSwitchVelocityPeak = Math.max(phoneVelocityPeak, desktopVelocityPeak);
+  const summary = summarizeDay(rawToday);
+  const { session: today, p, desktops, sources, hourlyZone, hourlyLoad: combinedHourlyLoad,
+    hourlySwitches: combinedVelocityHourly, phoneHourly, desktopHourly } = summary;
+  // Never substitute a later day or a seventh available row for a calendar day.
+  const history = Array.from({ length: 7 }, (_, i) => {
+    const raw = last7.find(s => s.date === previousDate(today.date, i + 1));
+    return raw ? summarizeDay(raw) : null;
+  });
+  const comparable = history.filter((s): s is NonNullable<typeof s> => !!s && s.sources.length > 0);
+  const combinedSwitchesTotal = summary.phoneSwitches + summary.desktopSwitches;
+  const combinedSwitchVelocityPeak = summary.peakVelocity;
   const combinedVelocityPeakPerHour = combinedSwitchVelocityPeak * 60;
-
-  // Hourly switch velocity: sum phone + desktop per hour, normalised to switches/hr
-  // phoneHourly and desktopHourly are 0–100 load% — convert to est. switches/hr
-  // using: switches/hr = (load% / 100) * critical_threshold
-  const critThreshold = configToUse.switch_critical_threshold ?? 80;
-  const baseline = configToUse.switch_baseline ?? 40;
-
-  const phoneVelocityHourly = phoneHourly.map(l => Math.round((l / 100) * critThreshold * 1.2));
-  const desktopVelocityHourly = desktopHourly.map(l => Math.round((l / 100) * critThreshold * 0.8));
-  const combinedVelocityHourly = hourlySum(phoneVelocityHourly, desktopVelocityHourly);
-
-  const combinedHourlyLoad: number[] = hourlyMax(phoneHourly, desktopHourly);
-
-  // ── Combined cognitive debt ────────────────────────────────────────────────
-  // Use session's already-merged combinedLoad if present; fall back to phone
-  const debtScore = today.combinedLoad ?? p?.cognitiveLoadPct ?? 0;
-  const debtPoints = Math.round(
-    (p?.cognitiveDebt ?? 0) +
-    desktops.reduce((s, d) => s + d.cognitiveDebt, 0) * 0.45
-  );
+  const critThreshold = Number.isFinite(config.switch_critical_threshold) && config.switch_critical_threshold > 0
+    ? config.switch_critical_threshold : 80;
+  const baseline = Number.isFinite(config.switch_baseline) && config.switch_baseline >= 0
+    ? config.switch_baseline : 40;
+  const debtScore = summary.combinedLoad;
+  const debtPoints = summary.debtPoints;
 
   // ── Carryover from overnight (written by dailyReset Cloud Function) ──────
   // If the user didn't fully recover yesterday, carry that deficit into
   // today's opening debt so projections accumulate correctly.
-  const carryoverDebt    = today.carryover_debt_pts    ?? 0;
-  const carryoverResidue = today.carryover_residue      ?? 0;   // 0–100
+  const carryoverDebt = Number.isFinite(today.carryover_debt_pts) ? Math.max(0, today.carryover_debt_pts!) : 0;
+  const carryoverResidue = Number.isFinite(today.carryover_residue) ? clamp(today.carryover_residue!, 0, 100) : 0;
 
   // Add carryover to the debt point total (not the %-score — that would
   // double-count, since the session's cognitiveLoadPct already reflects
   // today's events only)
   const debtPointsWithCarryover = debtPoints + carryoverDebt;
 
+  const debtCritical = Number.isFinite(config.cognitive_debt_critical_threshold)
+    ? clamp(config.cognitive_debt_critical_threshold, 1, 100) : 70;
   const debtSeverity =
-    debtScore >= 80 ? 'CRITICAL'
+    debtScore >= debtCritical ? 'CRITICAL'
     : debtScore >= 65 ? 'HIGH'
     : debtScore >= 45 ? 'MEDIUM'
     : 'LOW';
 
-  // Last 6 hourly combined-load values centred around peak
-  const peakHour = p?.peakLoadHour ?? 12;
-  const history6h = combinedHourlyLoad.slice(
-    Math.max(0, peakHour - 5),
-    peakHour + 1
-  );
-  while (history6h.length < 6) history6h.unshift(0);
+  // Peak derives from the same supported hourly series; no peak on an all-zero day.
+  const peakHour = combinedHourlyLoad.some(v => v > 0)
+    ? combinedHourlyLoad.indexOf(Math.max(...combinedHourlyLoad)) : null;
+  const history6h = peakHour === null ? [] : combinedHourlyLoad.slice(Math.max(0, peakHour - 5), peakHour + 1);
+  if (peakHour !== null) while (history6h.length < 6) history6h.unshift(0);
 
-  // WoW change vs same weekday 7 sessions ago
-  const sameLastWeekDebt = sessionsToUse[6]?.combinedLoad ?? sessionsToUse[6]?.phoneMetrics?.cognitiveLoadPct ?? debtScore;
-  const wowDebt = sameLastWeekDebt === 0 ? 0
-    : Math.round(((debtScore - sameLastWeekDebt) / sameLastWeekDebt) * 100);
+  const sameLastWeek = history[6];
+  const sameLastWeekDebt = sameLastWeek && sameLastWeek.sources.length > 0 ? sameLastWeek.combinedLoad : null;
+  const wowDebt = sources.length && sameLastWeekDebt ? Math.round((debtScore - sameLastWeekDebt) / sameLastWeekDebt * 100) : 0;
 
   // ── Context Switch Breaches ────────────────────────────────────────────────
   const breaches: SwitchBreach[] = combinedVelocityHourly.map((vel, hour) => ({
@@ -219,24 +102,19 @@ export function computeDerivedDayMetrics(
 
   // ── Screen Time ────────────────────────────────────────────────────────────
   const screenTimeHours = p?.totalScreenTime ?? 0;
-  const yesterdayST = sessionsToUse[0]?.phoneMetrics?.totalScreenTime ?? screenTimeHours;
-  const stPctChange = yesterdayST === 0 ? 0
-    : Math.round(((screenTimeHours - yesterdayST) / yesterdayST) * 100);
+  const yesterdayST = history[0]?.p?.totalScreenTime;
+  const stPctChange = p && yesterdayST ? Math.round((screenTimeHours - yesterdayST) / yesterdayST * 100) : 0;
 
   // ── Device Pickups ─────────────────────────────────────────────────────────
   const pickups = p?.totalPickups ?? 0;
-  const last7Pickups = sessionsToUse.map(s => s.phoneMetrics?.totalPickups ?? 0);
+  const last7Pickups = comparable.flatMap(s => s.p ? [s.p.totalPickups] : []);
   const avgPickups = avgArr(last7Pickups);
-  const pickupsVsAvg =
-    pickups < avgPickups * 0.8 ? 'Below avg'
-    : pickups > avgPickups * 1.2 ? 'Above avg'
-    : 'Average';
+  const pickupsVsAvg = !p || !last7Pickups.length ? 'Unavailable'
+    : pickups < avgPickups * 0.8 ? 'Below avg'
+    : pickups > avgPickups * 1.2 ? 'Above avg' : 'Average';
 
   // ── Attention Residue ──────────────────────────────────────────────────────
-  // Combine phone + desktop residue — take the higher (worst case)
-  const phoneResidue = p?.residueAtEOD ?? 0;
-  const desktopResidue = primaryDesktop?.residueAtEOD ?? 0;
-  const combinedResidue = Math.max(phoneResidue, desktopResidue);
+  const combinedResidue = summary.residue;
   const residuePct = Math.round(combinedResidue * 100);
 
   // Adjust residue: carryoverResidue is the overnight remnant in %.
@@ -249,101 +127,61 @@ export function computeDerivedDayMetrics(
     : blendedResiduePct >= 20 ? 'MODERATE'
     : 'LOW';
 
-  const residueTrend7d = sessionsToUse.map(s => {
-    const pr = s.phoneMetrics?.residueAtEOD ?? 0;
-    const dr = Object.values(s.desktopSessions ?? {}).reduce(
-      (mx, d) => Math.max(mx, d.residueAtEOD), 0
-    );
-    return Math.round(Math.max(pr, dr) * 100);
-  });
+  const residueTrend7d = comparable.map(s => Math.round(s.residue * 100));
 
   const residueBaseline = avgArr(residueTrend7d) / 100;
   const residueDelta = Math.round((combinedResidue - residueBaseline) * 100);
 
   // ── Working Memory ─────────────────────────────────────────────────────────
-  // WM strain = worst across all active devices
-  const phoneWM = p?.wmCapacityRemaining ?? 100;
-  const desktopWM = primaryDesktop?.wmCapacityRemaining ?? 100;
-  const worstWM = Math.min(phoneWM, desktopWM);
-  const wmStrain = 100 - worstWM;
+  const wmStrain = 100 - summary.wmCapacity;
 
   const wmDecay =
     wmStrain >= 70 ? 'SEVERE'
     : wmStrain >= 45 ? 'MODERATE'
     : 'NORMAL';
 
-  // Neural noise index: velocity peak normalised to 0–20 (Hz-like scale for UI)
-  // CRITICAL-2 FIX: neuralNoise is a 0–20 HUD scale (Hz-like).
-  // Normalise against 1.5× critThreshold (switches/hr) so 20 = "maximum neural disruption".
-  // Using the /hr value so the scale is meaningful (not always near 0).
+  // Unitless modeled index, not a measured frequency or neural signal.
   const neuralNoise = Math.round(
     clamp(combinedVelocityPeakPerHour / (critThreshold * 1.5), 0, 1) * 20 * 10
   ) / 10;
 
   // ── Focus Blocks ───────────────────────────────────────────────────────────
-  // Phone productive fraction + desktop focusedTime
-  const prodFraction = p?.categoryBreakdown.productive ?? 0;
-  const phoneFocusMin = Math.round(screenTimeHours * 60 * prodFraction);
-  const desktopFocusMin = primaryDesktop
-    ? Math.round(primaryDesktop.totalFocusedTime * 60 * (primaryDesktop.categoryBreakdown.productive + primaryDesktop.categoryBreakdown.tools * 0.5))
-    : 0;
-  const totalFocusMin = phoneFocusMin + desktopFocusMin;
-
-  const last7FocusMin = sessionsToUse.map(s => {
-    const pp = s.phoneMetrics;
-    const dd = Object.values(s.desktopSessions ?? {}).reduce(
-      (mx, d) => Math.max(mx, d.totalFocusedTime), 0
-    );
-    const pf = pp ? Math.round(pp.totalScreenTime * 60 * (pp.categoryBreakdown.productive ?? 0)) : 0;
-    return pf + Math.round(dd * 60);
-  });
-  // Renamed: compares vs last 7-day average, not a calendar month
-  const avgLast7DaysFocus = avgArr(last7FocusMin);
-  const focusWoW = avgLast7DaysFocus === 0 ? 0
+  // Device-minutes, not union minutes: phone productive estimate + already
+  // focused desktop hours. Never multiply an already-focused duration again.
+  const totalFocusMin = summary.focusMinutes;
+  const avgLast7DaysFocus = avgArr(comparable.map(s => s.focusMinutes));
+  const focusWoW = !sources.length || avgLast7DaysFocus === 0 ? 0
     : Math.round(((totalFocusMin - avgLast7DaysFocus) / avgLast7DaysFocus) * 100);
-
-  // ── Stress Peak ────────────────────────────────────────────────────────────
-  const last7PeakHours = sessionsToUse.map(s => s.phoneMetrics?.peakLoadHour ?? 12);
+  const last7PeakHours = comparable.flatMap(s => s.hourlyZone === hourlyZone && s.hourlyLoad.some(v => v > 0)
+    ? [s.hourlyLoad.indexOf(Math.max(...s.hourlyLoad))] : []);
   const avgPeakHour = Math.round(avgArr(last7PeakHours));
-  const peakVsAvg =
-    peakHour > avgPeakHour + 1 ? 'Later than avg'
-    : peakHour < avgPeakHour - 1 ? 'Earlier than avg'
-    : 'On average';
+  const peakVsAvg = peakHour === null || !last7PeakHours.length ? 'Unavailable'
+    : peakHour > avgPeakHour + 1 ? 'Later than avg'
+    : peakHour < avgPeakHour - 1 ? 'Earlier than avg' : 'On average';
 
   // ── Recovery ───────────────────────────────────────────────────────────────
-  // Compute from verified break events only (efficiency >= 40%).
-  // Idle time and unstructured non-breaks are excluded.
   const allBreaks = resolveSessionBreakEvents(today);
-  const allBreaksForRecovery = allBreaks;
-  const verifiedBreakMinutes = allBreaksForRecovery
-    .filter(b => b.efficiency_pct >= 40)
-    .reduce((sum, b) => sum + b.duration_minutes, 0);
-  // If no break events exist yet (phone-only early day), fall back to
-  // time-off-screen as a rough proxy so the field is never zero.
-  const recoveryHours = Math.max(0, AWAKE_HOURS - screenTimeHours);
-  const recoveryMinutes = verifiedBreakMinutes > 0
-    ? verifiedBreakMinutes
-    : Math.round(recoveryHours * 60);
+  const verifiedBreakMinutes = recordedBreakMinutes(allBreaks);
+  const recoveryMinutes = verifiedBreakMinutes;
+  const recoveryHours = recoveryMinutes / 60;
 
   // Recovery coefficient by period: 1 - avg_load = recovery quality
   const coeff = {
-    morning:   Math.round((1 - avgArr(combinedHourlyLoad.slice(6, 12)) / 100) * 100),
-    noon:      Math.round((1 - avgArr(combinedHourlyLoad.slice(12, 14)) / 100) * 100),
-    afternoon: Math.round((1 - avgArr(combinedHourlyLoad.slice(14, 18)) / 100) * 100),
-    evening:   Math.round((1 - avgArr(combinedHourlyLoad.slice(18, 22)) / 100) * 100),
+    morning:   hourlyZone ? Math.round((1 - avgArr(combinedHourlyLoad.slice(6, 12)) / 100) * 100) : 0,
+    noon:      hourlyZone ? Math.round((1 - avgArr(combinedHourlyLoad.slice(12, 14)) / 100) * 100) : 0,
+    afternoon: hourlyZone ? Math.round((1 - avgArr(combinedHourlyLoad.slice(14, 18)) / 100) * 100) : 0,
+    evening:   hourlyZone ? Math.round((1 - avgArr(combinedHourlyLoad.slice(18, 22)) / 100) * 100) : 0,
   };
 
   // Recovery WoW label — compares against last 7 sessions' verified break minutes
-  const last7RecoveryMin = sessionsToUse.map(s => {
-    const verified = resolveSessionBreakEvents(s)
-      .filter(b => b.efficiency_pct >= 40)
-      .reduce((sum, b) => sum + b.duration_minutes, 0);
-    if (verified > 0) return verified;
-    const st = s.phoneMetrics?.totalScreenTime ?? 0;
-    return Math.max(0, AWAKE_HOURS - st) * 60;
+  const last7RecoveryMin = history.flatMap(s => {
+    if (!s) return [];
+    const events = resolveSessionBreakEvents(s.session);
+    return s.sources.length || events.length ? [recordedBreakMinutes(events)] : [];
   });
   const avgLastWeekRecovery = avgArr(last7RecoveryMin);
-  const recoveryMoM = avgLastWeekRecovery === 0 ? 'Stable vs last wk.'
+  const recoveryMoM = !last7RecoveryMin.length || (!sources.length && !allBreaks.length) ? 'Unavailable'
+    : avgLastWeekRecovery === 0 && recoveryMinutes === 0 ? 'Stable vs last wk.'
     : recoveryMinutes > avgLastWeekRecovery * 1.1 ? 'Improved vs last wk.'
     : recoveryMinutes < avgLastWeekRecovery * 0.9 ? 'Declined vs last wk.'
     : 'Stable vs last wk.';
@@ -352,7 +190,7 @@ export function computeDerivedDayMetrics(
   // Build cumulative debt % using combinedHourlyLoad as a running accumulator
   const debtArcPoints: number[] = [];
   let cumulative = 0;
-  for (let h = 0; h < 24; h++) {
+  for (let h = 0; h < combinedHourlyLoad.length; h++) {
     cumulative = clamp(cumulative + (combinedHourlyLoad[h]! / 24), 0, 100);
     debtArcPoints.push(Math.round(cumulative));
   }
@@ -367,8 +205,8 @@ export function computeDerivedDayMetrics(
         label: `${b.velocity} switches/hr`,
         value: b.velocity,
       })),
-    ...allBreaks.map(b => {
-      const h = new Date(b.start_time).getHours();
+    ...(hourlyZone ? allBreaks : []).map(b => {
+      const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: hourlyZone!, hour: '2-digit', hourCycle: 'h23' }).format(new Date(b.start_time)));
       const isEffective = b.efficiency_pct >= 60;
       return {
         hour: h,
@@ -383,48 +221,34 @@ export function computeDerivedDayMetrics(
 
   // Mark dual-device overlap hours
   for (let h = 0; h < 24; h++) {
-    if ((phoneHourly[h]! > 20) && (desktopHourly[h]! > 30)) {
+    if (hourlyZone && p && desktops.length && (phoneHourly[h]! > 20) && (desktopHourly[h]! > 30)) {
       annotations.push({
         hour: h,
         type: 'DUAL_DEVICE_OVERLAP',
-        label: 'Dual device active',
+        label: 'High load on both devices',
       });
     }
   }
 
-  const netPtsDelta = debtPointsWithCarryover - (sessionsToUse[0] != null
-    ? Math.round((sessionsToUse[0].phoneMetrics?.cognitiveDebt ?? 0) +
-        Object.values(sessionsToUse[0].desktopSessions ?? {}).reduce((s, d) => s + d.cognitiveDebt, 0) * 0.45)
-    : 0);
+  const yesterday = history[0];
+  const previousCarryover = yesterday?.session.carryover_debt_pts;
+  const netPtsDelta = yesterday && yesterday.sources.length && sources.length
+    ? debtPointsWithCarryover - yesterday.debtPoints - (Number.isFinite(previousCarryover) ? Math.max(0, previousCarryover!) : 0) : 0;
 
-  // ── Heatmap [7][24] ────────────────────────────────────────────────────────
-  // Build from combined hourly loads across last 7 sessions
-  const heatmapWeekly: number[][] = sessionsToUse
-    .slice(0, 7)
-    .map(s => {
-      const ph = s.phoneMetrics?.hourlyLoad ?? Array(24).fill(0);
-      const dh = Object.values(s.desktopSessions ?? {})
-        .reduce<number[]>(
-          (acc, d) => hourlyMax(acc, d.hourlyLoad),
-          Array(24).fill(0)
-        );
-      return hourlyMax(ph, dh);
-    })
-    .reverse(); // oldest first (Mon–Sun order)
-  while (heatmapWeekly.length < 7) heatmapWeekly.unshift(Array(24).fill(0));
+  // Firestore rejects nested arrays. Date-labelled rows are maps, with null
+  // for missing/unalignable hours rather than inventing seven zero-use days.
+  const heatmapWeekly = history.map((h, i) => ({
+    date: previousDate(today.date, i + 1),
+    hourly_load: h?.hourlyZone ? h.hourlyLoad : null,
+  })).reverse();
 
   // ── Recovery Radar (5 axes, 0–1) ─────────────────────────────────────────
-  const sleepTarget = configToUse.sleep_target_hours ?? 7.5;
-  const radarSleep = clamp(recoveryHours / sleepTarget, 0, 1);
+  const sleepTarget = Number.isFinite(config.sleep_target_hours) && config.sleep_target_hours > 0 ? config.sleep_target_hours : 7.5;
+  const radarSleep = 0; // No sleep measurement. See source_coverage.sleep_measured.
   const radarFocus = clamp(totalFocusMin / 240, 0, 1);      // 4h = perfect
   const radarWmStrain = 1 - (wmStrain / 100);               // inverted
-  // Use verified break minutes as the numerator (240 min = 4h = perfect recovery score).
-  // Falls back to time-off-screen if no break events exist yet.
-  const radarRecovery = verifiedBreakMinutes > 0
-    ? clamp(verifiedBreakMinutes / 240, 0, 1)
-    : clamp(recoveryHours / 8, 0, 1);
-  // Circadian: how close peak load is to 14:00 (optimal window)
-  const radarCircadian = 1 - Math.abs(peakHour - 14) / 12;
+  const radarRecovery = clamp(verifiedBreakMinutes / 240, 0, 1);
+  const radarCircadian = peakHour === null ? 0 : clamp(1 - Math.abs(peakHour - 14) / 12, 0, 1);
 
   // ── Readiness (Tomorrow) ───────────────────────────────────────────────────
   const unclearedDebt = Math.max(0, debtPointsWithCarryover - Math.round(recoveryHours * 4));
@@ -437,38 +261,25 @@ export function computeDerivedDayMetrics(
     : radarCircadian > 0.4 ? 'MODERATE'
     : 'POOR';
 
-  const bedtimeHour = Math.round(24 - sleepTarget);
-  const bedtimeStr = `${bedtimeHour}:30`;
-  const recText =
-    projectedBaseline > 50
-      ? `High debt carryover detected. Sleep before ${bedtimeStr} and avoid screens 1h before bed to reach <40% baseline tomorrow.`
-      : projectedBaseline > 30
-      ? `Moderate load projected. Sleep before ${bedtimeHour + 1}:00 to maintain cognitive baseline.`
-      : 'On track. Maintain current recovery pattern for optimal cognitive performance.';
+  const recText = 'Model estimate based on available device activity and recorded breaks; sleep is not measured.';
 
   // ── Daily Load Index (24h, for Day toggle view) ──────────────────────────
   // combinedHourlyLoad is already the per-hour 0–100 load for today.
   const cognitive_load_index_daily: number[] = combinedHourlyLoad;
 
-  // ── Monthly Load Index (last 30 days, for Month toggle view) ──────────────
-  // Built from up to last7 sessions; beyond 7 the weeklyRollup enriches this.
-  // For now: last7 padded with zeros to 30 entries; weeklyRollup backfills rest.
-  const last7DailyLoads = last7
-    .map(s => s.combinedLoad ?? s.phoneMetrics?.cognitiveLoadPct ?? 0)
-    .reverse();
+  // ── Monthly Load Index (legacy 30-slot shape) ────────────────────────────
+  // Only the exact prior seven days are read here. The other slots are legacy
+  // placeholders; source_coverage.history_observed_dates identifies real data.
   const cognitive_load_index_monthly: number[] = [
-    ...Array(Math.max(0, 30 - last7DailyLoads.length - 1)).fill(0),
-    ...last7DailyLoads,
+    ...Array(22).fill(0),
+    ...history.map(h => h?.combinedLoad ?? 0).reverse(),
     debtScore,
-  ].slice(-30);
+  ];
 
   // ── Data Completeness ──────────────────────────────────────────────────────
   // Always divide by 7 (not last7.length) - new users on Day 2 should
   // show 14% completeness, not a misleading 100%.
-  const sessionsWithRealData = sessionsToUse.filter(s =>
-    (s.phoneMetrics?.totalSwitches ?? 0) > 0 ||
-    Object.keys(s.desktopSessions ?? {}).length > 0
-  ).length;
+  const sessionsWithRealData = comparable.length;
   const data_completeness_pct = Math.round((sessionsWithRealData / 7) * 100);
 
   // ── Sanctuary Active Tier ─────────────────────────────────────────────────
@@ -479,36 +290,46 @@ export function computeDerivedDayMetrics(
     : 0;
 
   // ── Weekly Load Index ──────────────────────────────────────────────────────
-  const weeklyLoads = [
-    ...sessionsToUse.map(s => s.combinedLoad ?? s.phoneMetrics?.cognitiveLoadPct ?? 0).reverse(),
-    debtScore,
-  ].slice(-7);
-  while (weeklyLoads.length < 7) weeklyLoads.unshift(0);
-  // CLOUD-DERIVE-02 FIX: The old code computed (today - avg_last_6) / avg_last_6
-  // and labelled it "wow" (week-over-week). That is NOT week-over-week — it
-  // compares today vs a rolling 6-day average, which contradicts wowDebt above
-  // (which correctly compares today vs the same weekday 7 sessions ago).
-  // Reuse wowDebt so both fields are consistent and accurate.
+  const weeklyLoads = [...history.slice(0, 6).map(h => h?.combinedLoad ?? 0).reverse(), debtScore];
   const wowWeekly = wowDebt;
 
   // ── Data Sync Status ───────────────────────────────────────────────────────
-  const lastSyncedAt = p?.lastUpdated ?? primaryDesktop?.lastUpdated ?? new Date().toISOString();
-  const minutesSinceSync =
-    (Date.now() - new Date(lastSyncedAt).getTime()) / 60_000;
-  const syncStatus =
-    minutesSinceSync < 5 ? 'LIVE'
-    : minutesSinceSync < 30 ? 'DELAYED'
-    : 'OFFLINE';
+  const timestamps = sources.map(s => typeof s.lastUpdated === 'string' ? Date.parse(s.lastUpdated) : NaN).filter(Number.isFinite);
+  const lastSyncedAt = timestamps.length ? new Date(Math.max(...timestamps)).toISOString() : '';
+  const minutesSinceSync = lastSyncedAt ? (Date.now() - Date.parse(lastSyncedAt)) / 60_000 : Infinity;
+  const syncStatus = minutesSinceSync >= 0 && minutesSinceSync < 5 ? 'LIVE'
+    : minutesSinceSync >= 0 && minutesSinceSync < 30 ? 'DELAYED' : 'OFFLINE';
 
   return {
     date: today.date,
+    formula_version: '4a.1',
+    source_coverage: {
+      phone_device_id: p?.deviceId ?? null,
+      desktop_device_ids: desktops.map(d => d.deviceId),
+      skipped_desktop_ids: summary.invalidDesktopIds,
+      hourly_timezone: hourlyZone,
+      hourly_switches_complete: combinedVelocityHourly.length === 24,
+      phone_active_hours: summary.phoneActiveHours,
+      desktop_active_device_hours: summary.desktopActiveHours,
+      observed_device_hours: summary.observedDeviceHours,
+      focus_device_minutes: totalFocusMin,
+      history_observed_dates: comparable.map(s => s.session.date),
+      observed_source_count: sources.length,
+      recorded_break_events_present: allBreaks.length > 0,
+      sleep_measured: false,
+      simultaneous_use_measured: false,
+      high_load_overlap_available: !!hourlyZone && !!p && desktops.length > 0,
+      same_weekday_comparable: sources.length > 0 && sameLastWeekDebt !== null && sameLastWeekDebt > 0,
+      phone_yesterday_comparable: !!p && !!yesterdayST,
+      focus_history_comparable: sources.length > 0 && avgLast7DaysFocus > 0,
+    },
 
     cognitive_debt_score_pct: debtScore,
     cognitive_debt_points_absolute: debtPointsWithCarryover,
     cognitive_debt_severity: debtSeverity,
     cognitive_debt_history_6h: history6h,
     cognitive_debt_wow_change_pct: wowDebt,
-    cognitive_debt_critical_threshold: config.cognitive_debt_critical_threshold ?? 70,
+    cognitive_debt_critical_threshold: debtCritical,
 
     context_switches_count_today: combinedSwitchesTotal,
     context_switches_velocity_hourly: combinedVelocityHourly,
@@ -579,36 +400,14 @@ export function computeDerivedDayMetrics(
     data_completeness_pct,
     sanctuary_active_tier,
 
-    combined_load: today.combinedLoad ?? debtScore,
-    dual_fragmentation: today.dualFragmentation ?? 0,
-    // CLOUD-DERIVE-01 FIX: merge.ts renamed phoneInterruptsDuringWork to
-    // phoneHighLoadOverlapHours. The old field name is undefined on all
-    // documents written after the CLOUD-04 fix, making this always 0.
-    // Read the new field first; fall back to the old name for documents
-    // written before the rename (backward compatibility).
-    phone_interrupts_during_work:
-      today.phoneHighLoadOverlapHours ?? today.phoneInterruptsDuringWork ?? 0,
+    combined_load: debtScore,
+    dual_fragmentation: summary.highLoadOverlapHours,
+    // Legacy alias; this is high-load wall-clock hours, NOT interruptions.
+    phone_interrupts_during_work: summary.highLoadOverlapHours,
     combined_switches_total: combinedSwitchesTotal,
     combined_switch_velocity_peak: combinedSwitchVelocityPeak,
     combined_hourly_load: combinedHourlyLoad,
 
     computed_at: new Date().toISOString(),
   };
-}
-
-/**
- * Checks if cached context is still valid for the current session list.
- * Used by computeDerivedDayMetrics when optional cachedContext is provided.
- */
-export function isCacheValidForContext(
-  cached: CachedContext,
-  currentLast7: SessionDocument[]
-): boolean {
-  if (currentLast7.length === 0) return true;
-  if (cached.last7.length !== currentLast7.length) return false;
-
-  // Check if the oldest session date matches (cache was built from same data)
-  const cachedOldest = cached.last7[cached.last7.length - 1]?.date;
-  const currentOldest = currentLast7[currentLast7.length - 1]?.date;
-  return cachedOldest === currentOldest;
 }

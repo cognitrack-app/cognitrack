@@ -20,8 +20,9 @@ import type {
   UserConfig,
   WeeklyReport,
 } from '@cognitrack/shared';
-import { resolveSessionBreakEvents, withResolvedPhoneMetrics } from '@cognitrack/shared';
-import { computeDerivedDayMetrics } from './derivations';
+import { resolveSessionBreakEvents } from '@cognitrack/shared';
+import { defaultConfig, recomputeDerivedDay } from './merge';
+import { calibratedThresholds, previousDate, recordedBreakMinutes, summarizeDay } from './daySources';
 import { invalidateDerivedCache } from './cache';
 
 export const weeklyRollup = onSchedule(
@@ -29,13 +30,12 @@ export const weeklyRollup = onSchedule(
   async () => {
     const db = getFirestore();
 
-    const today = new Date();
-    // Build the 7 date strings for the past week (Mon–Sun)
-    const weekDates = Array.from({ length: 7 }, (_, i) => {
-      const d = new Date(today);
-      d.setDate(d.getDate() - i - 1);
-      return d.toISOString().split('T')[0]!;
-    });
+    const dateParts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(new Date());
+    const part = (type: string) => dateParts.find(p => p.type === type)!.value;
+    const date = `${part('year')}-${part('month')}-${part('day')}`;
+    const weekDates = Array.from({ length: 7 }, (_, i) => previousDate(date, i + 1));
     const weekId = `week-${weekDates[6]}-to-${weekDates[0]}`;
 
     const usersSnap = await db.collection('users').get();
@@ -53,20 +53,7 @@ export const weeklyRollup = onSchedule(
           .collection('users').doc(uid)
           .collection('config').doc('preferences')
           .get();
-        const config: UserConfig = configSnap.exists
-          ? (configSnap.data() as UserConfig)
-          : {
-              display_id: uid.slice(0, 8).toUpperCase(),
-              onboarding_complete: false,
-              permissions_granted: [],
-              cognitive_debt_critical_threshold: 70,
-              switch_baseline: 40,
-              switch_critical_threshold: 80,
-              sleep_target_hours: 7.5,
-              wake_hour: 7,
-              created_at: new Date().toISOString(),
-              last_calibrated_at: new Date().toISOString(),
-            };
+        const config = { ...defaultConfig(uid), ...configSnap.data() } as UserConfig;
 
         // Fetch session documents for the week
         const sessionDocs = await Promise.all(
@@ -76,35 +63,22 @@ export const weeklyRollup = onSchedule(
           )
         );
 
-        // Phase 3D.5: resolve per-device phone payloads (phoneMetricsByDevice
-        // with legacy phoneMetrics fallback) so the rollup, backfill, and
-        // auto-calibration all read one authoritative payload per session.
         const validSessions: SessionDocument[] = sessionDocs
-          .filter(d => d.exists)
-          .map(d => withResolvedPhoneMetrics(d.data() as SessionDocument));
+          .filter(d => d.exists && d.data()?.date === d.id)
+          .map(d => d.data() as SessionDocument);
+        if (!validSessions.length) continue;
 
-        if (validSessions.length === 0) continue;
-
-        // ──────────────────────────────────────────────────────────────────────────
-        // Backfill /derived/{date} for any day that is missing it
-        // ──────────────────────────────────────────────────────────────────────────
-        for (let i = 0; i < validSessions.length; i++) {
-          const daySession = validSessions[i]!;
-          const derivedSnap = await db
-            .collection('users').doc(uid)
-            .collection('derived').doc(daySession.date)
-            .get();
-
-          if (!derivedSnap.exists) {
-            // Treat sessions before this day as "last 7" context
-            const ctx = validSessions.slice(i + 1, i + 8);
-            const derived = computeDerivedDayMetrics(daySession, ctx, config);
-            await db.collection('users').doc(uid)
-              .collection('derived').doc(daySession.date)
-              .set(derived, { merge: true });
-            console.log(`✅ Backfilled derived/${daySession.date} for uid=${uid}`);
-          }
+        // Use the exact same transactional refresh as the live trigger.
+        for (const session of validSessions) {
+          await recomputeDerivedDay(db, uid, session.date);
         }
+        const allSummaries = validSessions.map(summarizeDay);
+        const summaries = allSummaries.filter(s => s.sources.length > 0);
+        const recoveryDays = allSummaries.flatMap(s => {
+          const events = resolveSessionBreakEvents(s.session);
+          return s.sources.length || events.length ? [recordedBreakMinutes(events)] : [];
+        });
+        if (!summaries.length && !recoveryDays.length) continue;
 
         // ENG-11: Invalidate cache after backfilling derived docs
         await invalidateDerivedCache(uid);
@@ -115,64 +89,21 @@ export const weeklyRollup = onSchedule(
         const avg = (arr: number[]): number =>
           arr.length === 0 ? 0 : Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
 
-        const combinedLoads = validSessions.map(
-          s => s.combinedLoad ?? s.phoneMetrics?.cognitiveLoadPct ?? 0
-        );
-        const frags = validSessions.map(s => s.dualFragmentation ?? 0);
-        const debts = validSessions.map(s => s.phoneMetrics?.cognitiveDebt ?? 0);
-        const residues = validSessions.map(
-          s => Math.round((s.phoneMetrics?.residueAtEOD ?? 0) * 100)
-        );
-        const focusMinutes = validSessions.map(s => {
-          const pp = s.phoneMetrics;
-          // categoryBreakdown.productive is a 0-100 percentage, NOT a 0-1 fraction.
-          // Divide by 100 before multiplying by totalScreenTime*60 to get minutes.
-          // Without the /100, a typical day (30% productive, 6h screen) gives
-          // 6 * 60 * 30 = 10,800 minutes which is physically impossible.
-          return pp
-            ? Math.round(pp.totalScreenTime * 60 * ((pp.categoryBreakdown.productive ?? 0) / 100))
-            : 0;
-        });
-        const recoveryMinutes = validSessions.map(s => {
-          // Use verified break minutes (same logic as derivations.ts)
-          const verified = resolveSessionBreakEvents(s)
-            .filter(b => b.efficiency_pct >= 40)
-            .reduce((sum, b) => sum + b.duration_minutes, 0);
-          if (verified > 0) return verified;
-          const st = s.phoneMetrics?.totalScreenTime ?? 0;
-          return Math.max(0, 16 - st) * 60;
-        });
+        const combinedLoads = summaries.map(s => s.combinedLoad);
+        const frags = summaries.filter(s => s.hourlyZone && s.p && s.desktops.length).map(s => s.highLoadOverlapHours);
+        const debts = summaries.map(s => s.debtPoints);
+        const residues = summaries.map(s => Math.round(s.residue * 100));
+        const focusMinutes = summaries.map(s => s.focusMinutes);
+
 
         // Peak debt day
         let peakDebtIdx = 0;
         combinedLoads.forEach((v, i) => { if (v > (combinedLoads[peakDebtIdx] ?? 0)) peakDebtIdx = i; });
 
-        // Total breaches across the week — mirrors derivations.ts combined velocity formula.
-        // Phone-only was BUG H-1: for desktop-primary users this always returned 0.
-        const totalBreaches = validSessions.reduce((sum, s) => {
-          const critThreshold = config.switch_critical_threshold ?? 80;
-          const p = s.phoneMetrics;
-
-          // Build a 24-element desktop hourly array: max across all desktop sessions per hour.
-          const desktopHourly: number[] = Object.values(s.desktopSessions ?? {}).reduce(
-            (acc: number[], d) =>
-              Array.from({ length: 24 }, (_, i) => Math.max(acc[i] ?? 0, d.hourlyLoad[i] ?? 0)),
-            Array<number>(24).fill(0)
-          );
-
-          if (!p && desktopHourly.every(v => v === 0)) return sum;
-
-          // Convert hourly load percentages to velocity units (same weights as derivations.ts):
-          // phone contributes 120% of threshold-equivalent, desktop 80%.
-          const phoneVel   = (p?.hourlyLoad ?? Array<number>(24).fill(0)).map(l =>
-            Math.round((l / 100) * critThreshold * 1.2));
-          const desktopVel = desktopHourly.map(l =>
-            Math.round((l / 100) * critThreshold * 0.8));
-          const combined   = phoneVel.map((v, i) =>
-            Math.min(100, v + (desktopVel[i] ?? 0)));
-
-          return sum + combined.filter(v => v > critThreshold).length;
-        }, 0);
+        // Use measured counts only; unknown legacy hourly bins contribute no
+        // fabricated breaches. Report coverage separately below.
+        const totalBreaches = summaries.reduce((sum, s) =>
+          sum + s.hourlySwitches.filter(v => v > (config.switch_critical_threshold ?? 80)).length, 0);
 
         const report: WeeklyReport = {
           week_id: weekId,
@@ -181,8 +112,8 @@ export const weeklyRollup = onSchedule(
           avg_cognitive_debt: avg(debts),
           avg_attention_residue: avg(residues),
           avg_focus_minutes: avg(focusMinutes),
-          avg_recovery_minutes: avg(recoveryMinutes),
-          peak_debt_day: validSessions[peakDebtIdx]?.date ?? weekDates[0]!,
+          avg_recovery_minutes: avg(recoveryDays),
+          peak_debt_day: summaries[peakDebtIdx]?.session.date ?? weekDates[0]!,
           peak_debt_value: combinedLoads[peakDebtIdx] ?? 0,
           total_breaches: totalBreaches,
           computed_at: new Date().toISOString(),
@@ -190,7 +121,14 @@ export const weeklyRollup = onSchedule(
 
         await db.collection('users').doc(uid)
           .collection('weeklyReports').doc(weekId)
-          .set(report, { merge: true });
+          .set({
+            ...report,
+            formula_version: '4a.1',
+            observed_days: summaries.length,
+            recovery_days: recoveryDays.length,
+            hourly_switch_days: summaries.filter(s => s.hourlySwitches.length === 24).length,
+            high_load_overlap_days: frags.length,
+          }, { merge: true });
 
         console.log(
           `✅ Weekly rollup for uid=${uid} week=${weekId}: ` +
@@ -211,48 +149,12 @@ export const weeklyRollup = onSchedule(
         const needsCalibration =
           (config.last_calibrated_at === config.created_at ||
             Date.now() - lastCal >= SIX_DAYS_MS) &&
-          validSessions.length >= 7;
+          summaries.length >= 7;
 
-        if (needsCalibration) {
-          // Compute calibrated thresholds inline (mirrors calibrateBaselines.ts logic)
-          // so weeklyRollup is self-contained for new users.
-          const dailyAvgSwitches = validSessions.map(s => {
-            const total =
-              (s.phoneMetrics?.totalSwitches ?? 0) +
-              Object.values(s.desktopSessions ?? {}).reduce((sum, d) => sum + d.totalSwitches, 0);
-            const combinedHourly: number[] =
-              s.combinedHourlyLoad ?? s.phoneMetrics?.hourlyLoad ?? Array(24).fill(0);
-            const activeHours = combinedHourly.filter(l => l > 10).length || 8;
-            return total / activeHours;
-          });
-
-          const sortedSwitches = [...dailyAvgSwitches].sort((a, b) => a - b);
-          const trim = Math.floor(sortedSwitches.length * 0.15);
-          const trimmed = sortedSwitches.slice(trim, sortedSwitches.length - trim);
-          const newBaseline = Math.round(
-            trimmed.reduce((a, b) => a + b, 0) / (trimmed.length || 1)
-          );
-
-          const debtScores = validSessions
-            .map(s => s.combinedLoad ?? s.phoneMetrics?.cognitiveLoadPct ?? 0)
-            .sort((a, b) => a - b);
-          const p75idx = Math.floor(debtScores.length * 0.75);
-          const newDebtCritical = Math.round(debtScores[p75idx] ?? 70);
-
-          const configRef = db.collection('users').doc(uid)
-            .collection('config').doc('preferences');
-          await configRef.update({
-            switch_baseline: Math.max(20, newBaseline),
-            switch_critical_threshold: Math.min(120, Math.max(40, newBaseline * 2)),
-            cognitive_debt_critical_threshold: Math.max(50, Math.min(90, newDebtCritical)),
-            last_calibrated_at: new Date().toISOString(),
-          });
-          console.log(
-            `✅ Auto-calibrated uid=${uid}: ` +
-            `switchBaseline=${Math.max(20, newBaseline)}, ` +
-            `critThreshold=${Math.min(120, Math.max(40, newBaseline * 2))}, ` +
-            `debtCritical=${Math.max(50, Math.min(90, newDebtCritical))}`
-          );
+        const thresholds = needsCalibration ? calibratedThresholds(summaries) : null;
+        if (thresholds && configSnap.exists) {
+          await configSnap.ref.update({ ...thresholds, last_calibrated_at: new Date().toISOString() });
+          console.log(`✅ Auto-calibrated uid=${uid}`);
         }
       } catch (userErr) {
         // CLOUD-05 FIX: Isolate per-user errors so one failing user cannot abort
