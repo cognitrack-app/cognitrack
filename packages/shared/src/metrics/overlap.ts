@@ -11,6 +11,15 @@ export interface WeightedOverlapResult {
   phoneHighLoadOverlapHours: number;
 }
 
+/** Same product weights for raw debt units and normalized load.
+ * This is a blend of agent indices, not a simultaneous-use measurement. */
+export function calculateWeightedDeviceValue(
+  phone: number, desktop: number, phoneWeight = 0.55, desktopWeight = 0.45
+): number {
+  const total = phoneWeight + desktopWeight;
+  return phone * (phoneWeight / total) + desktop * (desktopWeight / total);
+}
+
 /**
  * Calculate weighted overlap between phone and desktop hourly loads.
  * Uses configurable load split ratio (default 55% phone, 45% desktop).
@@ -30,11 +39,6 @@ export function calculateWeightedOverlap(
     throw new Error(`Hourly load arrays must have ${HOURS} elements`);
   }
 
-  // Normalize weights to sum to 1
-  const totalWeight = phoneWeight + desktopWeight;
-  const normPhoneWeight = phoneWeight / totalWeight;
-  const normDesktopWeight = desktopWeight / totalWeight;
-
   // Weighted sum per hour, capped at 100
   const combinedHourlyLoad: number[] = [];
   let phoneHighLoadOverlapHours = 0;
@@ -45,7 +49,7 @@ export function calculateWeightedOverlap(
 
     // Weighted sum: phoneWeight * phoneLoad + desktopWeight * desktopLoad
     const weightedLoad = Math.round(
-      phoneLoad * normPhoneWeight + desktopLoad * normDesktopWeight
+      calculateWeightedDeviceValue(phoneLoad, desktopLoad, phoneWeight, desktopWeight)
     );
     const cappedLoad = Math.min(100, weightedLoad);
     combinedHourlyLoad.push(cappedLoad);
@@ -84,11 +88,7 @@ export function calculateCombinedLoad(
   phoneWeight: number = 0.55,
   desktopWeight: number = 0.45
 ): number {
-  const totalWeight = phoneWeight + desktopWeight;
-  const normPhoneWeight = phoneWeight / totalWeight;
-  const normDesktopWeight = desktopWeight / totalWeight;
-
   return Math.min(100, Math.round(
-    phoneLoadPct * normPhoneWeight + desktopLoadPct * normDesktopWeight
+    calculateWeightedDeviceValue(phoneLoadPct, desktopLoadPct, phoneWeight, desktopWeight)
   ));
 }

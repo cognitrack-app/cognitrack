@@ -10,7 +10,7 @@ export interface FragmentationInput {
 }
 
 export interface FragmentationReport {
-  /** 0–24: number of hours both devices were simultaneously active above threshold */
+  /** 0–24: number of hours both device load bins exceeded threshold */
   score: number;
   /** Raw count of hours with dual-device activity */
   dualActiveHours: number;
@@ -26,7 +26,7 @@ export interface FragmentationReport {
  *   - desktop load > 30%
  *
  * This detects hours where the user was meaningfully engaged on BOTH
- * devices simultaneously, which is the primary fragmentation signal.
+ * devices within the same hourly bucket. It does not measure concurrent use.
  */
 export function computeDualDeviceFragmentation(
   input: FragmentationInput

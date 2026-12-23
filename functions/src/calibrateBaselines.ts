@@ -7,11 +7,11 @@
  * thresholds from their actual usage data and update UserConfig.
  *
  * Calibrated fields:
- *   switch_baseline         — user's avg hourly switch rate on normal days
- *   switch_critical_threshold  — baseline * 2 (capped at 120)
+ *   switch_baseline         — trimmed mean of observed switching-active hourly counts
+ *   switch_critical_threshold  — twice baseline, capped at 120 unless baseline is higher
  *   cognitive_debt_critical_threshold — 75th percentile of their debt scores
  *
- * Skips users who have fewer than 7 sessions or were calibrated < 6 days ago.
+ * Skips users who have fewer than 7 comparable observed switching days or were calibrated < 6 days ago.
  */
 
 import { onSchedule } from 'firebase-functions/v2/scheduler';

@@ -98,7 +98,7 @@ export async function recomputeDerivedDay(
 }
 
 const sourceKeys = ['phoneMetrics', 'phoneMetricsByDevice', 'desktopSessions',
-  'protocolBreakEvents', 'carryover_debt_pts', 'carryover_residue', 'updatedAt'] as const;
+  'protocolBreakEvents', 'updatedAt'] as const;
 
 export function sourceInputsChanged(before: SessionDocument | undefined, after: SessionDocument | undefined): boolean {
   if (!before || !after) return true;

@@ -1,6 +1,7 @@
 {
   "date": "2026-12-23",
   "formula_version": "4b.1",
+  "metric_model_revision": "4c.1",
   "history_daily": [
     {
       "date": "2026-11-24",
@@ -126,6 +127,9 @@
   "source_received_at": "2026-12-23T09:05:00.000Z",
   "source_coverage": {
     "phone_device_id": "phone-A",
+    "agent_model_versions": [
+      "4c.1"
+    ],
     "desktop_device_ids": [
       "mac-A"
     ],
@@ -135,9 +139,11 @@
     "phone_active_hours": 1,
     "phone_switches": 3,
     "desktop_switches": 10,
+    "observed_desktop_tab_switches": 2,
+    "desktop_tab_counts_complete": true,
     "desktop_active_device_hours": 1,
     "observed_device_hours": 2,
-    "focus_device_minutes": 84,
+    "focus_device_minutes": 90,
     "history_observed_dates": [
       "2026-12-21"
     ],
@@ -153,7 +159,7 @@
     "residue_history_comparable": true
   },
   "cognitive_debt_score_pct": 58,
-  "cognitive_debt_points_absolute": 29,
+  "cognitive_debt_points_absolute": 20,
   "cognitive_debt_severity": "MEDIUM",
   "cognitive_debt_history_6h": [
     0,
@@ -315,7 +321,7 @@
     }
   ],
   "context_switches_breach_count": 0,
-  "context_switches_volatility_level": "HIGH_VOLATILITY",
+  "context_switches_volatility_level": "NORMAL",
   "context_switches_baseline": 40,
   "context_switches_critical_threshold": 80,
   "screen_time_hours_today": 1,
@@ -337,18 +343,18 @@
   "attention_residue_baseline_delta": 0,
   "working_memory_strain_pct": 20,
   "working_memory_decay_level": "NORMAL",
-  "working_memory_neural_noise_index": 20,
-  "focus_blocks_duration_minutes_today": 84,
+  "working_memory_neural_noise_index": 2.2,
+  "focus_blocks_duration_minutes_today": 90,
   "focus_blocks_pct_change_vs_last_week": 0,
   "stress_peak_hour": 9,
   "stress_peak_vs_avg_label": "Unavailable",
   "recovery_duration_minutes_today": 0,
   "recovery_verified_break_minutes": 0,
   "recovery_coefficient_by_period": {
-    "morning": 90,
-    "noon": 100,
-    "afternoon": 100,
-    "evening": 100
+    "morning": 42,
+    "noon": null,
+    "afternoon": null,
+    "evening": null
   },
   "recovery_vs_last_month_label": "Stable vs last wk.",
   "break_events": [],
@@ -443,16 +449,16 @@
   ],
   "recovery_radar": {
     "sleep": 0,
-    "focus": 0.35,
+    "focus": 0.38,
     "wm_strain": 0.8,
     "recovery": 0,
     "circadian": 0.58
   },
-  "readiness_projected_baseline_pct": 18,
+  "readiness_projected_baseline_pct": 13,
   "readiness_projected_sleep_hours": 7.5,
-  "readiness_uncleared_debt_pts": 29,
+  "readiness_uncleared_debt_pts": 20,
   "readiness_circadian_alignment": "MODERATE",
-  "readiness_recommendation_text": "Model estimate based on available device activity and recorded breaks; sleep is not measured.",
+  "readiness_recommendation_text": "Heuristic based on device activity and recorded breaks; sleep and physiological recovery are not measured.",
   "cognitive_load_index_weekly": [
     0,
     0,

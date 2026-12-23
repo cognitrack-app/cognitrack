@@ -3,8 +3,8 @@ import type { Category } from './types';
 // ─── Working Memory ────────────────────────────────────────────────────────────
 export const WM_INITIAL = 100;
 export const WM_FLOOR = 15;       // Never fully depletes
-export const WM_FOCUS_GAIN = 6;   // Per 5-min uninterrupted productive session
-export const WM_BREAK_GAIN = 14;  // Per verified break (idle + non-work category)
+export const WM_FOCUS_GAIN = 6;   // Legacy helper; active spans do not grant an automatic reward
+export const WM_BREAK_GAIN = 14;  // Per explicitly observed qualifying inactivity interval
 export const WM_SWITCH_COST = 0.15; // Proportional to switch cost
 
 // ─── Focus Depth ───────────────────────────────────────────────────────────────
@@ -13,7 +13,7 @@ export const FOCUS_DEPTH_GAIN = 2;                      // Per 5-min productive 
 export const FOCUS_DEPTH_MAX = 30;
 
 // ─── Residue Decay ─────────────────────────────────────────────────────────────
-// Fitted to 23-minute recovery window (Sophie Leroy, 2009)
+// Heuristic time constant; not a clinically validated recovery duration.
 export const TAU_MS = 7.67 * 60 * 1000; // 460,200 ms
 
 // ─── Cross-Device Multiplier ───────────────────────────────────────────────────
@@ -23,10 +23,13 @@ export const CROSS_DEVICE_MULTIPLIER = 2.2;
 export const PICKUP_PENALTY = 3.5;
 
 // ─── Normalisation Thresholds ──────────────────────────────────────────────────
-// Empirically: a very heavy day = ~500 raw debt units => 100% load
+// Product heuristic: 500 raw debt units => 100% modeled load.
 export const DAILY_DEBT_THRESHOLD = 500;
 // Per-hour: a very heavy hour = ~40 raw debt units => 100%
 export const HOURLY_DEBT_THRESHOLD = 40;
+
+// Agent arithmetic revision, independent of the wire schema.
+export const COGNITIVE_MODEL_VERSION = '4c.1';
 
 // ─── Sync Payload Schema Version ─────────────────────────────────────────────────
 // Increment when payload structure changes in a backward-incompatible way.
@@ -65,7 +68,7 @@ export const ADAPTIVE_SYNC_JITTER_MS = 5 * 60 * 1000;            // ±5 min thun
 
 // ─── Context Distance Matrix (Asymmetric) ──────────────────────────────────────
 // FROM category (row) → TO category (col)
-// Research: Pettigrew & Martin 2016; Leroy 2009
+// Product heuristic weights; not empirically calibrated measurements.
 export const CONTEXT_DISTANCE: Record<Category, Record<Category, number>> = {
   productive: {
     productive:    1.0,  // VSCode→Notion: shared mental model

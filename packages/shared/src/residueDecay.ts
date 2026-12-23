@@ -3,7 +3,7 @@ import { TAU_MS } from './constants';
 /**
  * Exponential decay of attention residue over time.
  * R(dt) = residue * e^(-dt / TAU_MS)
- * At dt = 23 min: R ≈ 0.05 (5% residue = fully recovered)
+ * At dt = 23 min: R ≈ 0.05 (5% of the starting modeled residue)
  */
 export function decayResidue(residue: number, deltaMs: number): number {
   if (deltaMs <= 0) return residue;

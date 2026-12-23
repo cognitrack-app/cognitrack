@@ -6,13 +6,13 @@ const date = '2026-12-23';
 const receipt = date + 'T09:05:00.000Z';
 const bins = n => Array.from({ length: 24 }, (_, i) => i === 9 ? n : 0);
 const source = (date, deviceId, platform, n, load) => ({
-  date, deviceId, platform, schemaVersion: 2, timezone: 'Europe/Copenhagen',
+  date, deviceId, platform, schemaVersion: 2, cognitiveModelVersion: '4c.1', timezone: 'Europe/Copenhagen',
   lastUpdated: date + 'T09:00:00Z', hourlySwitches: bins(n), hourlyLoad: bins(load),
   totalSwitches: n, totalTimeMs: 3600000, cognitiveLoadPct: load, cognitiveDebt: 20,
   wmCapacityRemaining: 80, residueAtEOD: 0.1, switchVelocityPeak: n / 5,
   peakLoadHour: 9, break_events: [],
   categoryBreakdown: { productive: 40, tools: 10, entertainment: 20, social: 20, passiveWaste: 10 },
-  ...(platform === 'android' ? { totalScreenTime: 1, totalPickups: 1 } : { totalFocusedTime: 1 }),
+  ...(platform === 'android' ? { totalScreenTime: 1, totalPickups: 1 } : { totalFocusedTime: 1, tabSwitches: 2, hourlyTabSwitches: bins(2) }),
 });
 const day = (date, phoneLoad, desktopLoad) => ({
   date, phoneMetricsByDevice: { 'phone-A': source(date, 'phone-A', 'android', 3, phoneLoad) },

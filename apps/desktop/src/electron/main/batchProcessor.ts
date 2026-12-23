@@ -1,4 +1,4 @@
-import { calculateCognitiveDebt, calculateCategoryPercentages, SYNC_PAYLOAD_SCHEMA_VERSION, FIVE_MIN_MS } from '@cognitrack/shared';
+import { calculateCognitiveDebt, calculateCategoryPercentages, SYNC_PAYLOAD_SCHEMA_VERSION, COGNITIVE_MODEL_VERSION, FIVE_MIN_MS } from '@cognitrack/shared';
 import type { AppEvent, DesktopSyncPayload, CategoryBreakdown, DesktopCategoryBreakdown } from '@cognitrack/shared';
 import type { TrayStats } from '../preload/index';
 import type { SQLiteStore } from './sqliteStore';
@@ -44,11 +44,10 @@ export function persistBatch(
   }
 
   // ── Run the shared cognitive state machine ─────────────────────────────────────
-  // Local observation spans are not cognitive switches. Feed only real
-  // transitions and confirmed breaks to the unchanged shared engine.
+  // Active spans advance the residue clock only, never generate switches or focus rewards.
   const cognitiveEvents: AppEvent[] = rawEvents.flatMap(event =>
-    event.eventType === 'switch' || event.eventType === 'tab-switch' || event.eventType === 'break'
-      ? [{ ...event, eventType: event.eventType === 'break' ? 'break' : 'switch' }] : []);
+    event.eventType === 'switch' || event.eventType === 'tab-switch' || event.eventType === 'break' || event.eventType === 'active'
+      ? [{ ...event, eventType: event.eventType === 'tab-switch' ? 'switch' : event.eventType }] : []);
   for (const span of getObservedBreaks(rawEvents)) {
     cognitiveEvents.push({ id: `idle-${span.start}`, timestamp: span.start, appId: 'idle', category: 'productive',
       eventType: 'break', durationMs: span.end - span.start, deviceType: 'desktop' });
@@ -133,6 +132,7 @@ export function persistBatch(
     break_events,
     lastUpdated:         new Date().toISOString(),
     schemaVersion:       SYNC_PAYLOAD_SCHEMA_VERSION,
+    cognitiveModelVersion: COGNITIVE_MODEL_VERSION,
     // Required by AgentPayload base type
     date: date,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
