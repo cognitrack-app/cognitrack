@@ -20,6 +20,7 @@ import type {
   UserConfig,
   WeeklyReport,
 } from '@cognitrack/shared';
+import { withResolvedPhoneMetrics } from '@cognitrack/shared';
 import { computeDerivedDayMetrics } from './derivations';
 import { invalidateDerivedCache } from './cache';
 
@@ -75,9 +76,12 @@ export const weeklyRollup = onSchedule(
           )
         );
 
+        // Phase 3D.5: resolve per-device phone payloads (phoneMetricsByDevice
+        // with legacy phoneMetrics fallback) so the rollup, backfill, and
+        // auto-calibration all read one authoritative payload per session.
         const validSessions: SessionDocument[] = sessionDocs
           .filter(d => d.exists)
-          .map(d => d.data() as SessionDocument);
+          .map(d => withResolvedPhoneMetrics(d.data() as SessionDocument));
 
         if (validSessions.length === 0) continue;
 

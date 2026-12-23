@@ -29,7 +29,7 @@
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { getFirestore, FieldValue, Transaction } from 'firebase-admin/firestore';
 import { Logging } from '@google-cloud/logging';
-import { calculateWeightedOverlap, computeDualDeviceFragmentation, normalizeToUtcBuckets } from "@cognitrack/shared";
+import { calculateWeightedOverlap, computeDualDeviceFragmentation, normalizeToUtcBuckets, resolvePhoneMetrics, withResolvedPhoneMetrics } from "@cognitrack/shared";
 import type {
   DesktopSyncPayload,
   PhoneSyncPayload,
@@ -139,7 +139,11 @@ export const mergeAgentData = onDocumentWritten(
     data.carryover_debt_pts = data.carryover_debt_pts ?? existingData.carryover_debt_pts ?? 0;
     data.carryover_residue = data.carryover_residue ?? existingData.carryover_residue ?? 0;
 
-    const phone = data.phoneMetrics as PhoneSyncPayload | undefined;
+    // Phase 3D.5: resolve the authoritative phone payload from
+    // phoneMetricsByDevice (newest lastUpdated) with fallback to the legacy
+    // phoneMetrics mirror. Exactly one payload is selected — legacy and
+    // per-device records are never summed, so nothing double-counts.
+    const phone = resolvePhoneMetrics(data) as PhoneSyncPayload | undefined;
     const desktopSessions = data.desktopSessions as
       | Record<string, DesktopSyncPayload>
       | undefined;
@@ -337,10 +341,16 @@ async function runDerivedPass(
   db: FirebaseFirestore.Firestore,
   uid: string,
   date: string,
-  today: SessionDocument,
+  todayDoc: SessionDocument,
   derivedRef: FirebaseFirestore.DocumentReference,
   mergeErrors: Array<{ deviceId: string; error: string }> = []
 ): Promise<void> {
+  // Phase 3D.5: normalize to the resolved phone payload once, at the
+  // boundary. Everything downstream (computeDerivedDayMetrics, the ENG-11
+  // cache, cachedContext reconstruction) consumes the well-known
+  // `phoneMetrics` field and stays schema-agnostic.
+  const today = withResolvedPhoneMetrics(todayDoc);
+
   // Try to get cached context first (ENG-11)
   const { getDerivedCache, setDerivedCache } = await import('./cache.js');
   const cached = await getDerivedCache(uid);
@@ -359,7 +369,10 @@ async function runDerivedPass(
     .filter(s => s.date && typeof s.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.date))
     .filter(s => s.date !== date) // exclude today
     .sort((a, b) => b.date.localeCompare(a.date)) // ensure descending by date
-    .slice(0, 7);
+    .slice(0, 7)
+    // Phase 3D.5: resolve per-device phone payloads at the fetch boundary so
+    // derivations and the ENG-11 cache both see one authoritative payload.
+    .map(withResolvedPhoneMetrics);
 
   // Fetch user config — fallback to sensible defaults if not yet written
   const configSnap = await db
