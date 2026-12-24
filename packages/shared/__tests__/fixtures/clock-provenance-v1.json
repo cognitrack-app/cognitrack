@@ -1,0 +1,859 @@
+{
+  "policy": {
+    "maxRoundTripMs": 200,
+    "maxAgeMs": 60000,
+    "maxDriftPpm": 1000
+  },
+  "anchor": {
+    "authorityId": "nts-pool-eu",
+    "protocol": "nts",
+    "authenticated": true,
+    "accuracyBoundVerified": true,
+    "clockId": "boot-A",
+    "sentMonoMs": 1000,
+    "receivedMonoMs": 1101,
+    "serverEpochMs": 1735000000000,
+    "serverErrorMs": 5,
+    "resolutionMs": 1
+  },
+  "anchorCases": [
+    {
+      "name": "accepts verified NTS anchor with odd RTT",
+      "activeClockId": "boot-A",
+      "evidence": {
+        "authorityId": "nts-pool-eu",
+        "protocol": "nts",
+        "authenticated": true,
+        "accuracyBoundVerified": true,
+        "clockId": "boot-A",
+        "sentMonoMs": 1000,
+        "receivedMonoMs": 1101,
+        "serverEpochMs": 1735000000000,
+        "serverErrorMs": 5,
+        "resolutionMs": 1
+      },
+      "expected": {
+        "accepted": true,
+        "authorityId": "nts-pool-eu",
+        "protocol": "nts",
+        "extraRoundingMs": 0,
+        "expiresAtMonoMs": 61101
+      }
+    },
+    {
+      "name": "accepts verified coarse attested-https anchor with explicit resolution rounding",
+      "activeClockId": "boot-A",
+      "evidence": {
+        "authorityId": "https-time-1",
+        "protocol": "attested-https",
+        "authenticated": true,
+        "accuracyBoundVerified": true,
+        "clockId": "boot-A",
+        "sentMonoMs": 1000,
+        "receivedMonoMs": 1040,
+        "serverEpochMs": 1735000000000,
+        "serverErrorMs": 10,
+        "resolutionMs": 1000
+      },
+      "expected": {
+        "accepted": true,
+        "authorityId": "https-time-1",
+        "protocol": "attested-https",
+        "extraRoundingMs": 999,
+        "expiresAtMonoMs": 61040
+      }
+    },
+    {
+      "name": "rejects unverified protocol such as bare Firebase server timestamp",
+      "activeClockId": "boot-A",
+      "evidence": {
+        "authorityId": "firebase-server-ts",
+        "protocol": "unverified",
+        "authenticated": true,
+        "accuracyBoundVerified": false,
+        "clockId": "boot-A",
+        "sentMonoMs": 1000,
+        "receivedMonoMs": 1040,
+        "serverEpochMs": 1735000000000,
+        "serverErrorMs": null,
+        "resolutionMs": 1
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "protocol-unverified"
+      }
+    },
+    {
+      "name": "rejects unauthenticated NTS sample",
+      "activeClockId": "boot-A",
+      "evidence": {
+        "authorityId": "nts-pool-eu",
+        "protocol": "nts",
+        "authenticated": false,
+        "accuracyBoundVerified": true,
+        "clockId": "boot-A",
+        "sentMonoMs": 1000,
+        "receivedMonoMs": 1040,
+        "serverEpochMs": 1735000000000,
+        "serverErrorMs": 5,
+        "resolutionMs": 1
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "authority-not-authenticated"
+      }
+    },
+    {
+      "name": "rejects authenticated sample without verified accuracy bound",
+      "activeClockId": "boot-A",
+      "evidence": {
+        "authorityId": "https-time-1",
+        "protocol": "attested-https",
+        "authenticated": true,
+        "accuracyBoundVerified": false,
+        "clockId": "boot-A",
+        "sentMonoMs": 1000,
+        "receivedMonoMs": 1040,
+        "serverEpochMs": 1735000000000,
+        "serverErrorMs": 5,
+        "resolutionMs": 1
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "accuracy-bound-unverified"
+      }
+    },
+    {
+      "name": "rejects null serverErrorMs",
+      "activeClockId": "boot-A",
+      "evidence": {
+        "authorityId": "roughtime-1",
+        "protocol": "roughtime",
+        "authenticated": true,
+        "accuracyBoundVerified": true,
+        "clockId": "boot-A",
+        "sentMonoMs": 1000,
+        "receivedMonoMs": 1040,
+        "serverEpochMs": 1735000000000,
+        "serverErrorMs": null,
+        "resolutionMs": 1
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "unknown-server-error"
+      }
+    },
+    {
+      "name": "rejects excessive round trip",
+      "activeClockId": "boot-A",
+      "evidence": {
+        "authorityId": "nts-pool-eu",
+        "protocol": "nts",
+        "authenticated": true,
+        "accuracyBoundVerified": true,
+        "clockId": "boot-A",
+        "sentMonoMs": 1000,
+        "receivedMonoMs": 1201,
+        "serverEpochMs": 1735000000000,
+        "serverErrorMs": 5,
+        "resolutionMs": 1
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "round-trip-exceeded"
+      }
+    },
+    {
+      "name": "rejects mismatched clock era",
+      "activeClockId": "boot-B",
+      "evidence": {
+        "authorityId": "os-net",
+        "protocol": "os-network-time",
+        "authenticated": true,
+        "accuracyBoundVerified": true,
+        "clockId": "boot-A",
+        "sentMonoMs": 1000,
+        "receivedMonoMs": 1040,
+        "serverEpochMs": 1735000000000,
+        "serverErrorMs": 5,
+        "resolutionMs": 1
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "clock-era-mismatch"
+      }
+    },
+    {
+      "name": "rejects extra fields on evidence record",
+      "activeClockId": "boot-A",
+      "evidence": {
+        "authorityId": "nts-pool-eu",
+        "protocol": "nts",
+        "authenticated": true,
+        "accuracyBoundVerified": true,
+        "clockId": "boot-A",
+        "sentMonoMs": 1000,
+        "receivedMonoMs": 1040,
+        "serverEpochMs": 1735000000000,
+        "serverErrorMs": 5,
+        "resolutionMs": 1,
+        "extra": true
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "invalid-evidence-shape"
+      }
+    }
+  ],
+  "calibrationCases": [
+    {
+      "name": "valid inside calibration window",
+      "activeClockId": "boot-A",
+      "atMonoMs": 11101,
+      "expected": {
+        "status": "valid",
+        "remainingMs": 50000
+      }
+    },
+    {
+      "name": "recalibrate-soon at 75 percent age threshold",
+      "activeClockId": "boot-A",
+      "atMonoMs": 46101,
+      "expected": {
+        "status": "recalibrate-soon",
+        "remainingMs": 15000
+      }
+    },
+    {
+      "name": "expired after maxAgeMs",
+      "activeClockId": "boot-A",
+      "atMonoMs": 61102,
+      "expected": {
+        "status": "expired",
+        "remainingMs": 0
+      }
+    },
+    {
+      "name": "invalid-era when clockId differs",
+      "activeClockId": "boot-B",
+      "atMonoMs": 11101,
+      "expected": {
+        "status": "invalid-era",
+        "remainingMs": null
+      }
+    }
+  ],
+  "partitionCases": [
+    {
+      "name": "interior span does not touch UTC boundaries",
+      "startMs": 1735000000000,
+      "endMs": 1735000060000,
+      "state": "active",
+      "clockUncertaintyMs": 5000,
+      "expected": [
+        {
+          "dayStartMs": 1734998400000,
+          "dayEndMs": 1735084800000,
+          "startMs": 1735000000000,
+          "endMs": 1735000060000,
+          "state": "active",
+          "touchesStartBoundary": false,
+          "touchesEndBoundary": false
+        }
+      ]
+    },
+    {
+      "name": "midnight crossing splits cleanly across two UTC days",
+      "startMs": 1735084795000,
+      "endMs": 1735084805000,
+      "state": "active",
+      "clockUncertaintyMs": 1000,
+      "expected": [
+        {
+          "dayStartMs": 1734998400000,
+          "dayEndMs": 1735084800000,
+          "startMs": 1735084795000,
+          "endMs": 1735084800000,
+          "state": "active",
+          "touchesStartBoundary": false,
+          "touchesEndBoundary": true
+        },
+        {
+          "dayStartMs": 1735084800000,
+          "dayEndMs": 1735171200000,
+          "startMs": 1735084800000,
+          "endMs": 1735084805000,
+          "state": "active",
+          "touchesStartBoundary": true,
+          "touchesEndBoundary": false
+        }
+      ]
+    },
+    {
+      "name": "uncertainty bleeding across UTC midnight flags boundary",
+      "startMs": 1735084795000,
+      "endMs": 1735084798000,
+      "state": "inactive",
+      "clockUncertaintyMs": 4000,
+      "expected": [
+        {
+          "dayStartMs": 1734998400000,
+          "dayEndMs": 1735084800000,
+          "startMs": 1735084795000,
+          "endMs": 1735084798000,
+          "state": "inactive",
+          "touchesStartBoundary": false,
+          "touchesEndBoundary": true
+        }
+      ]
+    }
+  ],
+  "qualificationCases": [
+    {
+      "name": "desktop monotonic-bracketed observations preserve unknown gap and conservative uncertainty",
+      "device": {
+        "deviceId": "desktop-A",
+        "deviceType": "desktop"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 1,
+      "useAnchor": true,
+      "observations": [
+        {
+          "source": "macos",
+          "kind": "foreground-active",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-A",
+          "monoStartMs": 2100,
+          "monoEndMs": 12100,
+          "captureLatencyMs": 15,
+          "samplingUncertaintyMs": 5000,
+          "extraRoundingMs": 0,
+          "reason": null
+        },
+        {
+          "source": "macos",
+          "kind": "unknown-gap",
+          "evidenceQuality": "none",
+          "clockId": "boot-A",
+          "monoStartMs": 12100,
+          "monoEndMs": 17100,
+          "captureLatencyMs": 0,
+          "samplingUncertaintyMs": 0,
+          "extraRoundingMs": 0,
+          "reason": "lock-screen"
+        },
+        {
+          "source": "macos",
+          "kind": "confirmed-inactive",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-A",
+          "monoStartMs": 17100,
+          "monoEndMs": 22100,
+          "captureLatencyMs": 20,
+          "samplingUncertaintyMs": 5000,
+          "extraRoundingMs": 1000,
+          "reason": null
+        }
+      ],
+      "expected": {
+        "status": "qualified",
+        "snapshot": {
+          "version": 2,
+          "deviceId": "desktop-A",
+          "deviceType": "desktop",
+          "window": {
+            "startMs": 1734998400000,
+            "endMs": 1735084800000
+          },
+          "revision": 1,
+          "clockUncertaintyMs": 6099,
+          "spans": [
+            {
+              "startMs": 1735000001050,
+              "endMs": 1735000011050,
+              "state": "active"
+            },
+            {
+              "startMs": 1735000016050,
+              "endMs": 1735000021050,
+              "state": "inactive"
+            }
+          ]
+        },
+        "diagnostics": {
+          "acceptedObservationCount": 2,
+          "unknownObservationCount": 1,
+          "rejectedReasons": [
+            "lock-screen"
+          ],
+          "boundaryClipped": false,
+          "maxUncertaintyMs": 6099,
+          "worstCaseUncertainty": {
+            "rttHalfMs": 51,
+            "serverErrorMs": 5,
+            "driftMs": 22,
+            "captureLatencyMs": 20,
+            "roundingMs": 1001,
+            "samplingMs": 5000,
+            "totalMs": 6099
+          }
+        }
+      }
+    },
+    {
+      "name": "android monotonic-mapped accepts mapped span and rejects wall-only history",
+      "device": {
+        "deviceId": "phone-A",
+        "deviceType": "phone"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 2,
+      "useAnchor": true,
+      "observations": [
+        {
+          "source": "android",
+          "kind": "foreground-active",
+          "evidenceQuality": "wall-only",
+          "clockId": null,
+          "monoStartMs": null,
+          "monoEndMs": null,
+          "captureLatencyMs": 0,
+          "samplingUncertaintyMs": 0,
+          "extraRoundingMs": 0,
+          "reason": "pre-era-wall-only"
+        },
+        {
+          "source": "android",
+          "kind": "foreground-active",
+          "evidenceQuality": "monotonic-mapped",
+          "clockId": "boot-A",
+          "monoStartMs": 2100,
+          "monoEndMs": 7100,
+          "captureLatencyMs": 25,
+          "samplingUncertaintyMs": 2000,
+          "extraRoundingMs": 2000,
+          "reason": null
+        }
+      ],
+      "expected": {
+        "status": "qualified",
+        "snapshot": {
+          "version": 2,
+          "deviceId": "phone-A",
+          "deviceType": "phone",
+          "window": {
+            "startMs": 1734998400000,
+            "endMs": 1735084800000
+          },
+          "revision": 2,
+          "clockUncertaintyMs": 4089,
+          "spans": [
+            {
+              "startMs": 1735000001050,
+              "endMs": 1735000006050,
+              "state": "active"
+            }
+          ]
+        },
+        "diagnostics": {
+          "acceptedObservationCount": 1,
+          "unknownObservationCount": 1,
+          "rejectedReasons": [
+            "wall-only-unaligned"
+          ],
+          "boundaryClipped": false,
+          "maxUncertaintyMs": 4089,
+          "worstCaseUncertainty": {
+            "rttHalfMs": 51,
+            "serverErrorMs": 5,
+            "driftMs": 7,
+            "captureLatencyMs": 25,
+            "roundingMs": 2001,
+            "samplingMs": 2000,
+            "totalMs": 4089
+          }
+        }
+      }
+    },
+    {
+      "name": "missing verified anchor reports unaligned with null snapshot",
+      "device": {
+        "deviceId": "desktop-A",
+        "deviceType": "desktop"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 1,
+      "useAnchor": false,
+      "observations": [
+        {
+          "source": "windows",
+          "kind": "foreground-active",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-A",
+          "monoStartMs": 2100,
+          "monoEndMs": 7100,
+          "captureLatencyMs": 10,
+          "samplingUncertaintyMs": 5000,
+          "extraRoundingMs": 0,
+          "reason": null
+        }
+      ],
+      "expected": {
+        "status": "unaligned",
+        "snapshot": null,
+        "diagnostics": {
+          "acceptedObservationCount": 0,
+          "unknownObservationCount": 1,
+          "rejectedReasons": [
+            "no-verified-time-anchor"
+          ],
+          "boundaryClipped": false,
+          "maxUncertaintyMs": null,
+          "worstCaseUncertainty": null
+        }
+      }
+    },
+    {
+      "name": "clock era mismatch reports unaligned",
+      "device": {
+        "deviceId": "desktop-A",
+        "deviceType": "desktop"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 1,
+      "useAnchor": true,
+      "observations": [
+        {
+          "source": "macos",
+          "kind": "foreground-active",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-OLD",
+          "monoStartMs": 2100,
+          "monoEndMs": 7100,
+          "captureLatencyMs": 10,
+          "samplingUncertaintyMs": 5000,
+          "extraRoundingMs": 0,
+          "reason": null
+        }
+      ],
+      "expected": {
+        "status": "unaligned",
+        "snapshot": null,
+        "diagnostics": {
+          "acceptedObservationCount": 0,
+          "unknownObservationCount": 1,
+          "rejectedReasons": [
+            "clock-era-mismatch"
+          ],
+          "boundaryClipped": false,
+          "maxUncertaintyMs": null,
+          "worstCaseUncertainty": null
+        }
+      }
+    },
+    {
+      "name": "iOS aggregate-only Screen Time stays unavailable",
+      "device": {
+        "deviceId": "iphone-A",
+        "deviceType": "phone"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 1,
+      "useAnchor": true,
+      "observations": [
+        {
+          "source": "ios",
+          "kind": "foreground-active",
+          "evidenceQuality": "aggregate-only",
+          "clockId": null,
+          "monoStartMs": null,
+          "monoEndMs": null,
+          "captureLatencyMs": 0,
+          "samplingUncertaintyMs": 0,
+          "extraRoundingMs": 0,
+          "reason": "ios-aggregate-only-os-unsupported"
+        }
+      ],
+      "expected": {
+        "status": "unavailable",
+        "snapshot": null,
+        "diagnostics": {
+          "acceptedObservationCount": 0,
+          "unknownObservationCount": 1,
+          "rejectedReasons": [
+            "ios-aggregate-only-unavailable"
+          ],
+          "boundaryClipped": false,
+          "maxUncertaintyMs": null,
+          "worstCaseUncertainty": null
+        }
+      }
+    },
+    {
+      "name": "contradictory overlapping active and inactive spans fail closed",
+      "device": {
+        "deviceId": "desktop-A",
+        "deviceType": "desktop"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 1,
+      "useAnchor": true,
+      "observations": [
+        {
+          "source": "macos",
+          "kind": "foreground-active",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-A",
+          "monoStartMs": 2100,
+          "monoEndMs": 12100,
+          "captureLatencyMs": 10,
+          "samplingUncertaintyMs": 5000,
+          "extraRoundingMs": 0,
+          "reason": null
+        },
+        {
+          "source": "macos",
+          "kind": "confirmed-inactive",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-A",
+          "monoStartMs": 7100,
+          "monoEndMs": 15100,
+          "captureLatencyMs": 10,
+          "samplingUncertaintyMs": 5000,
+          "extraRoundingMs": 0,
+          "reason": null
+        }
+      ],
+      "expected": {
+        "status": "unavailable",
+        "snapshot": null,
+        "diagnostics": {
+          "acceptedObservationCount": 0,
+          "unknownObservationCount": 2,
+          "rejectedReasons": [
+            "contradictory-spans"
+          ],
+          "boundaryClipped": false,
+          "maxUncertaintyMs": null,
+          "worstCaseUncertainty": null
+        }
+      }
+    },
+    {
+      "name": "boundary clipping flags adjacent-day evidence",
+      "device": {
+        "deviceId": "desktop-A",
+        "deviceType": "desktop"
+      },
+      "window": {
+        "startMs": 1735000002000,
+        "endMs": 1735000010000
+      },
+      "revision": 1,
+      "useAnchor": true,
+      "observations": [
+        {
+          "source": "macos",
+          "kind": "foreground-active",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-A",
+          "monoStartMs": 2100,
+          "monoEndMs": 12100,
+          "captureLatencyMs": 15,
+          "samplingUncertaintyMs": 5000,
+          "extraRoundingMs": 0,
+          "reason": null
+        }
+      ],
+      "expected": {
+        "status": "qualified",
+        "snapshot": {
+          "version": 2,
+          "deviceId": "desktop-A",
+          "deviceType": "desktop",
+          "window": {
+            "startMs": 1735000002000,
+            "endMs": 1735000010000
+          },
+          "revision": 1,
+          "clockUncertaintyMs": 5084,
+          "spans": [
+            {
+              "startMs": 1735000001050,
+              "endMs": 1735000011050,
+              "state": "active"
+            }
+          ]
+        },
+        "diagnostics": {
+          "acceptedObservationCount": 1,
+          "unknownObservationCount": 0,
+          "rejectedReasons": [],
+          "boundaryClipped": true,
+          "maxUncertaintyMs": 5084,
+          "worstCaseUncertainty": {
+            "rttHalfMs": 51,
+            "serverErrorMs": 5,
+            "driftMs": 12,
+            "captureLatencyMs": 15,
+            "roundingMs": 1,
+            "samplingMs": 5000,
+            "totalMs": 5084
+          }
+        }
+      }
+    }
+  ],
+  "invalidQualificationCases": [
+    {
+      "name": "rejects extra privacy-leaking appId field",
+      "device": {
+        "deviceId": "desktop-A",
+        "deviceType": "desktop"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 1,
+      "observations": [
+        {
+          "source": "macos",
+          "kind": "foreground-active",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-A",
+          "monoStartMs": 2100,
+          "monoEndMs": 7100,
+          "captureLatencyMs": 10,
+          "samplingUncertaintyMs": 5000,
+          "extraRoundingMs": 0,
+          "reason": null,
+          "appId": "mac.vscode"
+        }
+      ]
+    },
+    {
+      "name": "rejects device class mismatch",
+      "device": {
+        "deviceId": "desktop-A",
+        "deviceType": "desktop"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 1,
+      "observations": [
+        {
+          "source": "android",
+          "kind": "foreground-active",
+          "evidenceQuality": "monotonic-mapped",
+          "clockId": "boot-A",
+          "monoStartMs": 2100,
+          "monoEndMs": 7100,
+          "captureLatencyMs": 10,
+          "samplingUncertaintyMs": 2000,
+          "extraRoundingMs": 2000,
+          "reason": null
+        }
+      ]
+    },
+    {
+      "name": "rejects reversed monotonic bracket",
+      "device": {
+        "deviceId": "desktop-A",
+        "deviceType": "desktop"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 1,
+      "observations": [
+        {
+          "source": "macos",
+          "kind": "foreground-active",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-A",
+          "monoStartMs": 7100,
+          "monoEndMs": 2100,
+          "captureLatencyMs": 10,
+          "samplingUncertaintyMs": 5000,
+          "extraRoundingMs": 0,
+          "reason": null
+        }
+      ]
+    },
+    {
+      "name": "rejects negative capture latency",
+      "device": {
+        "deviceId": "desktop-A",
+        "deviceType": "desktop"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 1,
+      "observations": [
+        {
+          "source": "windows",
+          "kind": "foreground-active",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-A",
+          "monoStartMs": 2100,
+          "monoEndMs": 7100,
+          "captureLatencyMs": -1,
+          "samplingUncertaintyMs": 5000,
+          "extraRoundingMs": 0,
+          "reason": null
+        }
+      ]
+    },
+    {
+      "name": "rejects free-form reason containing spaces",
+      "device": {
+        "deviceId": "desktop-A",
+        "deviceType": "desktop"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 1,
+      "observations": [
+        {
+          "source": "macos",
+          "kind": "unknown-gap",
+          "evidenceQuality": "none",
+          "clockId": null,
+          "monoStartMs": null,
+          "monoEndMs": null,
+          "captureLatencyMs": 0,
+          "samplingUncertaintyMs": 0,
+          "extraRoundingMs": 0,
+          "reason": "Chrome Tab Title"
+        }
+      ]
+    }
+  ]
+}

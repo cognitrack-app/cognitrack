@@ -130,3 +130,21 @@ test('a failed SQL write preserves the previous pending payload', t => {
     assert.deepEqual(j.pending(), [snapshot(2, 200)]);
   } finally { db.close(); }
 });
+
+test('v2 independent brackets survive restart, including adjacent-window evidence', t => {
+  const f=fixture(t), a=f.open();
+  a.store.activityTimeline.commit(snapshot());
+  const next={...snapshot(2),version:2,clockUncertaintyMs:10,spans:[
+    {startMs:day-20,endMs:day,state:'active'},
+    {startMs:day+10,endMs:day+110,state:'active'},
+    {startMs:day+110,endMs:day+210,state:'active'},
+  ]};
+  assert.deepEqual(a.store.activityTimeline.commit(next),next);
+  a.close();
+  const j=f.open().store.activityTimeline;
+  assert.deepEqual(j.get(day),next);
+  assert.equal(j.acknowledge(day,2),true);
+  assert.deepEqual(j.commit(next),next);
+  assert.deepEqual(j.pending(),[]);
+  assert.throws(()=>j.commit({...next,version:1}));
+});
