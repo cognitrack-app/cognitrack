@@ -432,7 +432,7 @@
         {
           "source": "android",
           "kind": "foreground-active",
-          "evidenceQuality": "monotonic-mapped",
+          "evidenceQuality": "monotonic-bracketed",
           "clockId": "boot-A",
           "monoStartMs": 2100,
           "monoEndMs": 7100,
