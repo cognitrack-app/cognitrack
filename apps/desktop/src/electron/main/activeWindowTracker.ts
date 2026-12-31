@@ -2,6 +2,7 @@ import { powerMonitor } from 'electron';
 import { performance } from 'node:perf_hooks';
 import { normalizeAppId, resolveCategory, type Category } from '@cognitrack/shared';
 import type { RawEventInsert, SQLiteStore } from './sqliteStore';
+import { LiveTransitionWindow } from './liveTransitionWindow';
 import type { BrowserSignal } from './browserProtocol';
 import type { Result as ActiveWinResult, Options as ActiveWinOptions } from 'active-win' with { 'resolution-mode': 'import' };
 
@@ -22,6 +23,7 @@ async function readNativeWindow(): Promise<ActiveWinResult | undefined> {
 }
 
 interface TrackerDependencies {
+  platform?: NodeJS.Platform;
   monitor: Pick<typeof powerMonitor, 'getSystemIdleTime' | 'getSystemIdleState' | 'on' | 'off'>;
   readActiveWindow: () => Promise<ActiveWinResult | undefined>;
   setInterval: (fn: () => Promise<void>, ms: number) => ReturnType<typeof setInterval>;
@@ -39,7 +41,7 @@ const nativeDependencies: TrackerDependencies = {
 };
 
 type Foreground = { identity: string; appId: string; category: Category };
-type Sample = { wall: number; monotonic: number; idleSeconds: number; foreground: Foreground | null };
+type Sample = { started: number; wall: number; monotonic: number; idleSeconds: number; foreground: Foreground | null };
 
 /** Store intervals by local day, not the day on which the later poll completed. */
 function appendInterval(events: RawEventInsert[], start: number, end: number, foreground: Foreground | null): void {
@@ -64,6 +66,7 @@ export class ActiveWindowTracker {
   private running = false;
   private generation = 0;
   private pollingGeneration: number | null = null;
+  private readonly transitions: LiveTransitionWindow;
   private previous: Sample | null = null;
   private latestWall = 0;
   private locked = false;
@@ -77,7 +80,17 @@ export class ActiveWindowTracker {
     private readonly store: SQLiteStore,
     private readonly ownerIsCurrent: () => boolean,
     private readonly deps: TrackerDependencies = nativeDependencies,
-  ) {}
+  ) {
+    this.transitions = new LiveTransitionWindow(deps.platform ?? process.platform);
+  }
+
+  readLiveTransitions() {
+    if (!this.valid(this.generation)) {
+      this.transitions.clear();
+      return null;
+    }
+    return this.transitions.read(this.deps.now(), this.deps.monotonicNow());
+  }
 
   private valid(generation: number): boolean {
     return this.running && generation === this.generation && this.ownerIsCurrent() && !this.locked && !this.suspended;
@@ -129,7 +142,7 @@ export class ActiveWindowTracker {
   isRunning(): boolean { return this.running; }
 
   resetBrowserCapture(): void { this.tabEpoch++; this.tabBaseline = null; }
-  private clearObservation(): void { this.previous = null; this.resetBrowserCapture(); }
+  private clearObservation(): void { this.transitions.clear(); this.previous = null; this.resetBrowserCapture(); }
   private resetObservation(): void { this.generation++; this.clearObservation(); }
   private readonly onLock = () => { this.locked = true; this.resetObservation(); };
   private readonly onUnlock = () => { this.locked = false; this.resetObservation(); };
@@ -168,8 +181,9 @@ export class ActiveWindowTracker {
       const result = await this.deps.readActiveWindow();
       if (!authorized() || !this.valid(generation) || epoch !== this.tabEpoch) return;
       idle = this.idleSeconds();
-      const latency = this.deps.monotonicNow() - mono;
-      const elapsedWall = this.deps.now() - wall;
+      const received = this.deps.monotonicNow(), finishedWall = this.deps.now();
+      const latency = received - mono;
+      const elapsedWall = finishedWall - wall;
       if (idle === null || idle >= IDLE_THRESHOLD_S || latency < 0 || latency > 2_000 ||
           Math.abs(elapsedWall - latency) > MAX_CLOCK_DRIFT_MS) { this.resetBrowserCapture(); return; }
       const platform = process.platform === 'win32' ? 'win32' : 'darwin';
@@ -183,6 +197,7 @@ export class ActiveWindowTracker {
       if (switched || day !== this.tabObservedDay) {
         this.store.insertEvent({ timestamp: wall, appId: browserAppId, category: resolveCategory(browserAppId),
           eventType: switched ? 'tab-switch' : 'tab-baseline', durationMs: 0, deviceType: 'desktop' });
+        if (switched) this.transitions.record('tab-switch', mono, received, finishedWall);
         this.tabObservedDay = day;
       }
       this.latestWall = Math.max(this.latestWall, wall);
@@ -192,18 +207,19 @@ export class ActiveWindowTracker {
   }
 
   private async poll(generation: number): Promise<void> {
+    const started = this.deps.monotonicNow();
     const before = this.idleSeconds();
     if (before === null) { this.clearObservation(); return; }
     let idleSeconds = before;
     let foreground: Foreground | null = null;
     if (before < IDLE_THRESHOLD_S) {
-      const started = this.deps.monotonicNow();
+      const queryStarted = this.deps.monotonicNow();
       // Retry on a subsequent tick, not inside the failed sampling interval.
       // This also avoids treating a Windows Explorer recovery as a switch.
       const result = await this.deps.readActiveWindow();
       if (!this.valid(generation)) return;
       const after = this.idleSeconds();
-      if (after === null || this.deps.monotonicNow() - started > POLL_INTERVAL_MS) {
+      if (after === null || this.deps.monotonicNow() - queryStarted > POLL_INTERVAL_MS) {
         this.clearObservation(); return;
       }
       idleSeconds = after;
@@ -217,7 +233,7 @@ export class ActiveWindowTracker {
       }
     }
     if (!this.valid(generation)) return;
-    this.observe({ wall: this.deps.now(), monotonic: this.deps.monotonicNow(), idleSeconds, foreground });
+    this.observe({ started, wall: this.deps.now(), monotonic: this.deps.monotonicNow(), idleSeconds, foreground });
   }
 
   private observe(next: Sample): void {
@@ -231,25 +247,30 @@ export class ActiveWindowTracker {
     const monoGap = prev ? next.monotonic - prev.monotonic : 0;
     if (!prev || wallGap <= 0 || monoGap <= 0 || wallGap > MAX_SAMPLE_GAP_MS || monoGap > MAX_SAMPLE_GAP_MS ||
         Math.abs(wallGap - monoGap) > MAX_CLOCK_DRIFT_MS) {
+      if (prev) this.transitions.clear();
       if (prev || !next.foreground || this.tabBaseline?.browserAppId !== next.foreground.appId) this.resetBrowserCapture();
       this.previous = next;
       return;
     }
     if (!next.foreground || (this.tabBaseline && this.tabBaseline.browserAppId !== next.foreground.appId)) this.resetBrowserCapture();
+    let change: 'app-switch' | 'became-idle' | 'became-active' | null = null;
     const events: RawEventInsert[] = [];
     if (prev.foreground && next.foreground) {
       appendInterval(events, prev.wall, next.wall, prev.foreground);
       if (prev.foreground.identity !== next.foreground.identity) {
+        change = 'app-switch';
         events.push({ timestamp: next.wall, appId: next.foreground.appId, category: next.foreground.category,
           eventType: 'switch', durationMs: 0, deviceType: 'desktop' });
       }
     } else if (prev.foreground) {
+      change = 'became-idle';
       // The 60s idle policy permits a short grace period. Split at the
       // observed threshold crossing, clamped to the last known interval.
       const crossed = Math.max(prev.wall, next.wall - Math.max(0, next.idleSeconds - IDLE_THRESHOLD_S) * 1000);
       appendInterval(events, prev.wall, crossed, prev.foreground);
       appendInterval(events, crossed, next.wall, null);
     } else if (next.foreground) {
+      change = 'became-active';
       // The OS knows last input, but not which app was used between it and
       // this observation. Close idle there and leave that remainder unknown.
       const input = Math.max(prev.wall, next.wall - next.idleSeconds * 1000);
@@ -258,6 +279,8 @@ export class ActiveWindowTracker {
       appendInterval(events, prev.wall, next.wall, null);
     }
     this.store.insertEvents(events);
+    if (change) this.transitions.record(change, prev.started, next.monotonic, next.wall);
+    else this.transitions.advance(next.wall, next.monotonic);
     this.previous = next;
   }
 }

@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { ClockEraTracker, PeerClockSession, qualifyObservations } from '../src';
+import { aggregateActivityTimeline, qualifyConfirmedRun, ClockEraTracker, PeerClockSession, qualifyObservations } from '../src';
 
 const fixture = JSON.parse(readFileSync(join(__dirname, 'fixtures/peer-clock-v1.json'), 'utf8'));
 
@@ -198,4 +198,56 @@ test('projected bounds contain both endpoints across skew, asymmetry and sample 
     }
   }
   expect(exchanges).toBe(75128);
+});
+
+test('only a complete confirmed run can supply coherent handoff boundaries', () => {
+  const { exchange, session, clock, era } = endpoint();
+  const { device, window, policy, anchor } = fixture.integration;
+  const data = JSON.parse(readFileSync(join(__dirname, 'fixtures/live-transitions-v1.json'), 'utf8'));
+  const { desktop, phone, badEdges } = data.confirmed;
+  const desk = { deviceId: 'device-A', deviceType: 'desktop' as const };
+  expect(exchange(fixture.cases[0].times)).toBe(true);
+  clock.monoMs = 2200;
+  const common = { era, policy, revision: 1, endpointErrorMs: 1, window };
+  const remote = (edges: unknown, changes = {}) => qualifyConfirmedRun({
+    ...common, device, clockId: 'phone', source: 'android', peerClock: session, read: () => edges, ...changes,
+  });
+  const local = () => qualifyConfirmedRun({
+    ...common, device: desk, clockId: 'desk', source: 'macos', read: () => desktop,
+  });
+  expect(remote(phone)).toBeNull();
+  expect(era.installAnchor(anchor, policy).accepted).toBe(true);
+  expect(local()).toBeNull(); // beyond last local sample
+  const b = remote(phone)!;
+  const a = local()!;
+  expect([a.clockUncertaintyMs, b.clockUncertaintyMs]).toEqual([14, 26]);
+  const aggregate = (other = b, gap = 200) =>
+    aggregateActivityTimeline(window, [desk, device], [a, other, other], gap).observed!;
+  expect(aggregate().phoneDesktopHandoffCandidates).toBe(1);
+  expect(aggregate(b, 139).handoffCandidates).toBe(0);
+  expect(aggregate({ ...b, version: 2 }).handoffCandidates).toBe(0);
+  // The actual gap is bounded by the nominal gap ± (14 + 26) ms.
+  // Include only gaps whose entire range fits the 0..200 ms policy.
+  for (let gap = -110; gap <= 250; gap++) {
+    const edges = [phone[0], { ...phone[1], monoMs: 5500 + gap }, phone[2]];
+    const result = aggregate(remote(edges)!);
+    const expected = gap >= 40 && gap <= 160 ? 1 : 0;
+    expect(result.handoffCandidates).toBe(expected);
+    expect(result.phoneDesktopHandoffCandidates).toBe(expected);
+    expect(result.phoneDesktopOverlapMs).toEqual({ lower: Math.max(0, -gap - 40), upper: Math.max(0, 40 - gap) });
+  }
+  const third = { deviceId: 'third', deviceType: 'desktop' };
+  const devices = [desk, device, third];
+  expect(aggregateActivityTimeline(window, devices, [a, b], 200).observed).toBeNull();
+  const busy = { ...a, ...third, spans: [{ ...a.spans[0], endMs: a.spans[1]!.endMs }] };
+  expect(aggregateActivityTimeline(window, devices, [a, b, busy], 200).observed?.handoffCandidates).toBe(0);
+  for (const patch of badEdges) expect(remote([phone[0], { ...phone[1], ...patch }, phone[2]])).toBeNull();
+  for (const value of [data.android, data.android.events, b, null, phone.slice(0, 2), phone.slice(1)]) {
+    expect(remote(value)).toBeNull();
+  }
+  for (const changes of [{ clockId: 'other' }, { device: { ...device, deviceId: 'other' } },
+    { source: 'ios' }, { endpointErrorMs: 0 }, { peerClock: undefined }]) expect(remote(phone, changes)).toBeNull();
+  era.invalidate('account-changed');
+  expect(remote(phone)).toBeNull();
+  expect(local()).toBeNull();
 });

@@ -16,7 +16,7 @@ function fixture(t) {
   const sync=openDesktopSync(root,{getOnlineStatus:()=>true,writeSessionFn:async(...a)=>writes.push(a)});
   let wall=start,mono=0,foreground='Google Chrome',idle=0,owner=true,tick,read=async()=>app(foreground);
   const monitor=new EventEmitter();monitor.getSystemIdleTime=()=>idle;monitor.getSystemIdleState=()=>idle>=60?'idle':'active';
-  const tracker=new ActiveWindowTracker(store,()=>owner,{monitor,readActiveWindow:()=>read(),now:()=>wall,monotonicNow:()=>mono,setInterval:fn=>{tick=fn;return 1},clearInterval:()=>{}});
+  const tracker=new ActiveWindowTracker(store,()=>owner,{platform:'win32',monitor,readActiveWindow:()=>read(),now:()=>wall,monotonicNow:()=>mono,setInterval:fn=>{tick=fn;return 1},clearInterval:()=>{}});
   tracker.start();t.after(()=>{tracker.stop();sync.close();store.close();fs.rmSync(root,{recursive:true,force:true})});
   const advance=ms=>{wall+=ms;mono+=ms};
   const observe=(kind,tabId,windowId=1,extra={},authorized=()=>true)=>tracker.recordBrowserObservation({browser:'chrome',connectionId:'fixture',continuous:true,observation:kind==='blur'?{kind,seq:1,at:wall}:{kind,tabId,windowId,seq:1,at:wall},...extra},authorized);
@@ -111,4 +111,17 @@ test('desktop batch advances residue through measured foreground polling without
   assert.equal(p.residueAtEOD, 0.041); // 1/9 * exp(-460200 / 460200)
   assert.equal(p.wmCapacityRemaining, 100);
   assert.equal(p.cognitiveModelVersion, '4c.1');
+});
+
+test('only accepted foreground activations produce anonymous receipt brackets',async t=>{
+  const f=fixture(t);
+  await f.observe('focus',1); f.advance(1000);
+  f.setQuery(async()=>{f.advance(25);return app('Google Chrome')});
+  await f.observe('activate',2);
+  await f.observe('activate',2);
+  await f.observe('activate',3,1,{continuous:false});
+  const page=f.tracker.readLiveTransitions();
+  assert.equal(page.source,'windows');
+  assert.deepEqual(page.events,[{sequence:1,kind:'tab-switch',basis:'callback-receipt',fromMonoMs:1000,toMonoMs:1025}]);
+  f.setOwner(false);assert.equal(f.tracker.readLiveTransitions(),null);
 });

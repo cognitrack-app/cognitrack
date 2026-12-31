@@ -27,7 +27,7 @@ function fixture(t, time=start) {
   monitor.getSystemIdleTime=()=>idle;
   monitor.getSystemIdleState=()=>state;
   const tracker=new ActiveWindowTracker(store,()=>true,{
-    monitor, readActiveWindow:async()=>typeof next==='function' ? next() : next,
+    platform: 'darwin', monitor, readActiveWindow:async()=>typeof next==='function' ? next() : next,
     now:()=>wall, monotonicNow:()=>mono,
     setInterval:fn=>{tick=fn; return 1;},clearInterval:()=>{},
   });
@@ -228,4 +228,46 @@ test('most-used-app history reports measured foreground durations, not switch-ro
   for(let i=0;i<12;i++) await f.sample('Spotify');
   const history=f.store.getMostUsedApps('fixture-user',day);
   assert.deepEqual(history.map(row=>[row.appId,row.duration]),[[platformPrefix+'.vscode',2],[platformPrefix+'.spotify',1]]);
+});
+
+test('anonymous poll brackets include idle edges and retire on gaps, suspend, lock or stop',async t=>{
+  const f=fixture(t), read=()=>f.tracker.readLiveTransitions();
+  await f.sample('Code',0);
+  assert.equal(read(),null);
+  await f.sample('Spotify',5000.25,0,5000);
+  await f.sample('Spotify',5000,60);
+  await f.sample('Code');
+  const first=read();
+  assert.equal(first.source,'macos');
+  assert.deepEqual(first.events.map(e=>[e.kind,e.basis,e.fromMonoMs,e.toMonoMs]),[
+    ['app-switch','poll-bracket',100,5101],['became-idle','poll-bracket',5100,10101],
+    ['became-active','poll-bracket',10100,15101],
+  ]);
+  assert.doesNotMatch(JSON.stringify(first),/Code|Spotify|appId|title|url/i);
+  first.events[0].kind='corrupt';
+  assert.equal(read().events[0].kind,'app-switch');
+  await f.sample('Spotify',15000);
+  assert.equal(read(),null);
+  await f.sample('Code');
+  assert.notEqual(read().streamId,first.streamId);
+  for(const [off,on] of [['suspend','resume'],['lock-screen','unlock-screen']]){
+    f.monitor.emit(off); assert.equal(read(),null); f.monitor.emit(on);
+    await f.sample('Code');assert.equal(read(),null);
+    await f.sample('Spotify');assert.equal(read().events.length,1);
+  }
+  f.tracker.stop();assert.equal(read(),null);
+});
+
+test('preview caps, ages out and resets independently of persistent metrics',()=>{
+  const {LiveTransitionWindow}=require('../dist-electron/electron/main/liveTransitionWindow');
+  const w=new LiveTransitionWindow('win32');
+  for(let i=0;i<300;i++) w.record('tab-switch',i,i,i);
+  const page=w.read(300,300);
+  assert.equal(page.events.length,256);
+  assert.equal(page.events[0].sequence,45);
+  assert.equal(w.read(300300,300300),null);
+  w.record('tab-switch',300301,300301,300301);
+  assert.equal(w.read(300301,300300),null);
+  w.record('app-switch',300302,301000,301000);
+  assert.equal(w.read(305000,301001),null);
 });
