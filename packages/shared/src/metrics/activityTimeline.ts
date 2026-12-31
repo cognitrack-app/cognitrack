@@ -7,7 +7,10 @@ export interface TimelineWindow { startMs: number; endMs: number }
 export interface TimelineDevice { deviceId: string; deviceType: 'phone' | 'desktop' }
 export interface ActivitySpan extends TimelineWindow { state: 'active' | 'inactive' }
 export interface ActivitySnapshot extends TimelineDevice {
-  version: 1;
+  /** v1: coherent canonical spans; v2: independent evidence brackets.
+   * v2 preserves nominal endpoints, including those outside the reporting
+   * window whose uncertainty reaches it. Never merge before projection. */
+  version: 1 | 2;
   window: TimelineWindow;
   revision: number;
   clockUncertaintyMs: number | null;
@@ -76,26 +79,46 @@ export function parseActivitySnapshot(value: unknown): ActivitySnapshot {
   const x = object(value, ['version', 'deviceId', 'deviceType', 'window', 'revision', 'clockUncertaintyMs', 'spans']);
   const device = parseIdentity(x.deviceId, x.deviceType);
   const window = parseWindow(x.window);
-  if (x.version !== 1 || !integer(x.revision, 1, Number.MAX_SAFE_INTEGER) ||
+  if ((x.version !== 1 && x.version !== 2) || !integer(x.revision, 1, Number.MAX_SAFE_INTEGER) ||
     !(x.clockUncertaintyMs === null || integer(x.clockUncertaintyMs, 0, MAX_WINDOW_MS)) ||
     !Array.isArray(x.spans) || x.spans.length > MAX_SPANS) return invalid('snapshot metadata');
+  const version = x.version;
+  const u = x.clockUncertaintyMs;
+  if (version === 2 && u === null) return invalid('independent evidence requires alignment');
   const sorted = x.spans.map((v: unknown): ActivitySpan => {
     const s = object(v, ['startMs', 'endMs', 'state']);
-    if (!integer(s.startMs, window.startMs, window.endMs) || !integer(s.endMs, window.startMs, window.endMs) ||
-      s.endMs <= s.startMs || (s.state !== 'active' && s.state !== 'inactive')) return invalid('span');
+    if (!integer(s.startMs, 0, MAX_EPOCH_MS) || !integer(s.endMs, 0, MAX_EPOCH_MS) ||
+      s.endMs <= s.startMs || (s.state !== 'active' && s.state !== 'inactive') ||
+      (version === 1 && (s.startMs < window.startMs || s.endMs > window.endMs)) ||
+      (version === 2 && (s.endMs - s.startMs > MAX_WINDOW_MS || s.endMs + u! <= window.startMs ||
+        s.startMs - u! >= window.endMs))) return invalid('span');
     return { startMs: s.startMs, endMs: s.endMs, state: s.state };
   }).sort(order);
   const spans: ActivitySpan[] = [];
+  let activeEnd = -1, inactiveEnd = -1;
   for (const s of sorted) {
+    if (version === 2) {
+      // Detect contradictions even when nested agreeing spans precede a conflict.
+      if (s.state === 'active') {
+        if (s.startMs < inactiveEnd) return invalid('contradictory spans');
+        activeEnd = Math.max(activeEnd, s.endMs);
+      } else {
+        if (s.startMs < activeEnd) return invalid('contradictory spans');
+        inactiveEnd = Math.max(inactiveEnd, s.endMs);
+      }
+      const last = spans[spans.length - 1];
+      if (!last || last.startMs !== s.startMs || last.endMs !== s.endMs || last.state !== s.state) spans.push({ ...s });
+      continue;
+    }
     const last = spans[spans.length - 1];
     if (last && s.startMs < last.endMs && s.state !== last.state) return invalid('contradictory spans');
     if (last && s.startMs <= last.endMs && s.state === last.state) last.endMs = Math.max(last.endMs, s.endMs);
     else spans.push({ ...s });
   }
-  return { version: 1, ...device, window, revision: x.revision, clockUncertaintyMs: x.clockUncertaintyMs, spans };
+  return { version, ...device, window, revision: x.revision, clockUncertaintyMs: x.clockUncertaintyMs, spans };
 }
 function sameSnapshot(a: ActivitySnapshot, b: ActivitySnapshot): boolean {
-  return a.clockUncertaintyMs === b.clockUncertaintyMs && a.spans.length === b.spans.length &&
+  return a.version === b.version && a.clockUncertaintyMs === b.clockUncertaintyMs && a.spans.length === b.spans.length &&
     a.spans.every((s, i) => s.startMs === b.spans[i]!.startMs && s.endMs === b.spans[i]!.endMs && s.state === b.spans[i]!.state);
 }
 function chooseLatest(a: ActivitySnapshot, b: ActivitySnapshot): ActivitySnapshot {
@@ -171,6 +194,9 @@ function coversInactive(source: AlignedSnapshot, from: number, to: number): bool
  * the handoff. Adjacent boundaries prevent pairing across intervening changes.
  * This intentionally misses ambiguous transitions; it never measures attention. */
 function handoffs(sources: AlignedSnapshot[], maxGap: number): { handoffCandidates: number; phoneDesktopHandoffCandidates: number } {
+  // Independent brackets do not establish consecutive shared boundaries. Until
+  // a transition evidence contract exists, do not assert any handoff candidates.
+  if (sources.some(s => s.version === 2)) return { handoffCandidates: 0, phoneDesktopHandoffCandidates: 0 };
   const transitions = sources.flatMap(observedTransitions).sort((a, b) => a.at - b.at ||
     (a.kind === b.kind ? 0 : a.kind === 'stop' ? -1 : 1));
   let handoffCandidates = 0, phoneDesktopHandoffCandidates = 0;
@@ -218,7 +244,7 @@ export function aggregateActivityTimeline(windowInput: unknown, devicesInput: un
   const coverage: TimelineCoverage[] = devices.map(d => {
     const s = latest.get(d.deviceId);
     if (!s) return { deviceId: d.deviceId, status: 'missing', observedMs: null, certainObservedMs: null };
-    const observedMs = duration(s.spans);
+    const observedMs = duration(bound(s.spans, w, 0, false));
     if (!s.spans.length) return { deviceId: d.deviceId, status: 'no-observations', observedMs: 0, certainObservedMs: 0 };
     if (s.clockUncertaintyMs === null) return { deviceId: d.deviceId, status: 'unaligned', observedMs, certainObservedMs: null };
     sources.push({ ...s, clockUncertaintyMs: s.clockUncertaintyMs });

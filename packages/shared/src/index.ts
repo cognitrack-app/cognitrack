@@ -19,3 +19,5 @@ export * from './metrics/overlap';
 export * from "./derivedReadModel";
 
 export * from "./metrics/activityTimeline";
+export * from "./metrics/clockProvenance";
+export * from "./metrics/observationQualification";
