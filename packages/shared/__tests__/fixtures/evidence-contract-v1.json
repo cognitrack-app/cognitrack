@@ -1,0 +1,595 @@
+{
+  "androidCases": [
+    {
+      "name": "permission and configured service alone do not establish active capture",
+      "input": {
+        "targetSdk": 36,
+        "hasUsagePermission": true,
+        "fgsMode": "special-use",
+        "hasElapsedRealtimeNanos": true
+      },
+      "expected": {
+        "platform": "android",
+        "captureMode": "unavailable",
+        "backgroundExecution": "none",
+        "clockSource": "none",
+        "measurementTier": "unavailable",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": true,
+        "reasons": [
+          "fgs-not-running",
+          "fgs-special-use-play-review-required"
+        ]
+      }
+    },
+    {
+      "name": "dataSync rejected as continuous capture",
+      "input": {
+        "targetSdk": 36,
+        "hasUsagePermission": true,
+        "fgsMode": "data-sync",
+        "hasElapsedRealtimeNanos": true
+      },
+      "expected": {
+        "platform": "android",
+        "captureMode": "unavailable",
+        "backgroundExecution": "fgs-data-sync-limited",
+        "clockSource": "none",
+        "measurementTier": "unavailable",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": true,
+        "reasons": [
+          "android-boot-fgs-restricted",
+          "android-fgs-datasynclimit-noncompliant"
+        ]
+      }
+    },
+    {
+      "name": "disabled capture has no historical backfill",
+      "input": {
+        "targetSdk": 36,
+        "hasUsagePermission": true,
+        "fgsMode": "deferred-only",
+        "hasElapsedRealtimeNanos": true
+      },
+      "expected": {
+        "platform": "android",
+        "captureMode": "unavailable",
+        "backgroundExecution": "none",
+        "clockSource": "none",
+        "measurementTier": "unavailable",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": false,
+        "reasons": [
+          "fgs-capture-disabled-no-backfill"
+        ]
+      }
+    },
+    {
+      "name": "missing usage permission reports unavailable",
+      "input": {
+        "targetSdk": 36,
+        "hasUsagePermission": false,
+        "fgsMode": "special-use",
+        "hasElapsedRealtimeNanos": true
+      },
+      "expected": {
+        "platform": "android",
+        "captureMode": "unavailable",
+        "backgroundExecution": "none",
+        "clockSource": "none",
+        "measurementTier": "unavailable",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": false,
+        "reasons": [
+          "usage-permission-missing"
+        ]
+      }
+    },
+    {
+      "name": "running preview remains estimated",
+      "input": {
+        "targetSdk": 36,
+        "hasUsagePermission": true,
+        "fgsMode": "special-use",
+        "hasElapsedRealtimeNanos": true,
+        "captureRunning": true,
+        "monotonicPreviewRunning": true
+      },
+      "expected": {
+        "platform": "android",
+        "captureMode": "dual-source-monotonic",
+        "backgroundExecution": "fgs-special-use",
+        "clockSource": "elapsed-realtime-nanos",
+        "measurementTier": "estimated",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": true,
+        "reasons": [
+          "android-capture-timing-unverified",
+          "fgs-special-use-play-review-required"
+        ]
+      }
+    },
+    {
+      "name": "running legacy polling without preview remains estimated",
+      "input": {
+        "targetSdk": 36,
+        "hasUsagePermission": true,
+        "fgsMode": "special-use",
+        "hasElapsedRealtimeNanos": true,
+        "captureRunning": true,
+        "monotonicPreviewRunning": false
+      },
+      "expected": {
+        "platform": "android",
+        "captureMode": "legacy-wall-polling",
+        "backgroundExecution": "fgs-special-use",
+        "clockSource": "wall-clock-only",
+        "measurementTier": "estimated",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": true,
+        "reasons": [
+          "android-capture-timing-unverified",
+          "fgs-special-use-play-review-required"
+        ]
+      }
+    }
+  ],
+  "iosCases": [
+    {
+      "name": "older iOS without export API stays aggregate-only unavailable",
+      "input": {
+        "osExportSupported": false,
+        "authorizationStatus": "approved",
+        "euDataAccessEntitled": false,
+        "hardwareVerified": false
+      },
+      "expected": {
+        "platform": "ios",
+        "captureMode": "aggregate-only",
+        "backgroundExecution": "os-sandboxed",
+        "clockSource": "none",
+        "measurementTier": "unavailable",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": false,
+        "reasons": [
+          "ios-aggregate-only-os-unsupported"
+        ]
+      }
+    },
+    {
+      "name": "iOS 26.4+ without EU entitlement stays unavailable",
+      "input": {
+        "osExportSupported": true,
+        "authorizationStatus": "approvedWithDataAccess",
+        "euDataAccessEntitled": false,
+        "hardwareVerified": false
+      },
+      "expected": {
+        "platform": "ios",
+        "captureMode": "aggregate-only",
+        "backgroundExecution": "os-sandboxed",
+        "clockSource": "none",
+        "measurementTier": "unavailable",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": true,
+        "playPolicyReviewRequired": false,
+        "reasons": [
+          "ios-eu-entitlement-required"
+        ]
+      }
+    },
+    {
+      "name": "iOS 26.4+ entitled but unverified on hardware stays unavailable",
+      "input": {
+        "osExportSupported": true,
+        "authorizationStatus": "approvedWithDataAccess",
+        "euDataAccessEntitled": true,
+        "hardwareVerified": false
+      },
+      "expected": {
+        "platform": "ios",
+        "captureMode": "aggregate-only",
+        "backgroundExecution": "os-sandboxed",
+        "clockSource": "wall-clock-only",
+        "measurementTier": "unavailable",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": true,
+        "playPolicyReviewRequired": false,
+        "reasons": [
+          "ios-hardware-verification-pending"
+        ]
+      }
+    },
+    {
+      "name": "hardware claim cannot enable unimplemented iOS overlap ingestion",
+      "input": {
+        "osExportSupported": true,
+        "authorizationStatus": "approvedWithDataAccess",
+        "euDataAccessEntitled": true,
+        "hardwareVerified": true
+      },
+      "expected": {
+        "platform": "ios",
+        "captureMode": "aggregate-only",
+        "backgroundExecution": "os-sandboxed",
+        "clockSource": "wall-clock-only",
+        "measurementTier": "unavailable",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": false,
+        "reasons": [
+          "ios-aggregate-overlap-pending"
+        ]
+      }
+    },
+    {
+      "name": "iOS denied degrades to manual-only unavailable",
+      "input": {
+        "osExportSupported": true,
+        "authorizationStatus": "denied",
+        "euDataAccessEntitled": false,
+        "hardwareVerified": false
+      },
+      "expected": {
+        "platform": "ios",
+        "captureMode": "manual-only",
+        "backgroundExecution": "os-sandboxed",
+        "clockSource": "none",
+        "measurementTier": "unavailable",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": false,
+        "reasons": [
+          "ios-screen-time-denied"
+        ]
+      }
+    }
+  ],
+  "desktopCases": [
+    {
+      "name": "macOS event-driven live capture",
+      "input": {
+        "platform": "macos",
+        "hasPermission": true,
+        "eventDrivenActive": true
+      },
+      "expected": {
+        "platform": "macos",
+        "captureMode": "event-driven-live",
+        "backgroundExecution": "continuous-agent",
+        "clockSource": "mach-absolute-time",
+        "measurementTier": "unknown",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": false,
+        "reasons": [
+          "desktop-provenance-unverified"
+        ]
+      }
+    },
+    {
+      "name": "Windows polling bracketed fallback",
+      "input": {
+        "platform": "windows",
+        "hasPermission": true,
+        "eventDrivenActive": false
+      },
+      "expected": {
+        "platform": "windows",
+        "captureMode": "polling-bracketed",
+        "backgroundExecution": "continuous-agent",
+        "clockSource": "query-performance-counter",
+        "measurementTier": "unknown",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": false,
+        "reasons": [
+          "desktop-provenance-unverified"
+        ]
+      }
+    }
+  ],
+  "invalidReports": [
+    {
+      "name": "wall-clock-only cannot claim interval timeline",
+      "report": {
+        "platform": "android",
+        "captureMode": "dual-source-monotonic",
+        "backgroundExecution": "fgs-special-use",
+        "clockSource": "wall-clock-only",
+        "measurementTier": "qualified",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": true,
+        "supportsOverlapBounds": true,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": true,
+        "reasons": []
+      }
+    },
+    {
+      "name": "dataSync-limited service cannot claim qualified continuous tracking",
+      "report": {
+        "platform": "android",
+        "captureMode": "dual-source-monotonic",
+        "backgroundExecution": "fgs-data-sync-limited",
+        "clockSource": "elapsed-realtime-nanos",
+        "measurementTier": "qualified",
+        "supportsLiveTransitions": true,
+        "supportsIntervalTimeline": true,
+        "supportsOverlapBounds": true,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": true,
+        "reasons": []
+      }
+    },
+    {
+      "name": "iOS cannot claim continuous interval timeline",
+      "report": {
+        "platform": "ios",
+        "captureMode": "dual-source-monotonic",
+        "backgroundExecution": "os-sandboxed",
+        "clockSource": "mach-absolute-time",
+        "measurementTier": "qualified",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": true,
+        "supportsOverlapBounds": true,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": false,
+        "reasons": []
+      }
+    },
+    {
+      "name": "extra privacy-leaking field rejected",
+      "report": {
+        "platform": "macos",
+        "captureMode": "event-driven-live",
+        "backgroundExecution": "continuous-agent",
+        "clockSource": "mach-absolute-time",
+        "measurementTier": "qualified",
+        "supportsLiveTransitions": true,
+        "supportsIntervalTimeline": true,
+        "supportsOverlapBounds": true,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": false,
+        "reasons": [],
+        "userId": "leak"
+      }
+    },
+    {
+      "name": "unavailable tier cannot claim overlap bounds",
+      "report": {
+        "platform": "ios",
+        "captureMode": "aggregate-only",
+        "backgroundExecution": "os-sandboxed",
+        "clockSource": "wall-clock-only",
+        "measurementTier": "unavailable",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": true,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": false,
+        "reasons": []
+      }
+    },
+    {
+      "name": "package-like reason rejected",
+      "report": {
+        "platform": "android",
+        "captureMode": "dual-source-monotonic",
+        "backgroundExecution": "fgs-special-use",
+        "clockSource": "elapsed-realtime-nanos",
+        "measurementTier": "estimated",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": true,
+        "reasons": [
+          "com.instagram.android"
+        ]
+      }
+    },
+    {
+      "name": "window platform cannot use Android clock",
+      "report": {
+        "platform": "windows",
+        "captureMode": "dual-source-monotonic",
+        "backgroundExecution": "fgs-special-use",
+        "clockSource": "elapsed-realtime-nanos",
+        "measurementTier": "estimated",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": true,
+        "reasons": [
+          "android-capture-timing-unverified",
+          "fgs-special-use-play-review-required"
+        ]
+      }
+    },
+    {
+      "name": "unknown cannot claim live transitions",
+      "report": {
+        "platform": "android",
+        "captureMode": "dual-source-monotonic",
+        "backgroundExecution": "fgs-special-use",
+        "clockSource": "elapsed-realtime-nanos",
+        "measurementTier": "unknown",
+        "supportsLiveTransitions": true,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": true,
+        "reasons": [
+          "android-capture-timing-unverified",
+          "fgs-special-use-play-review-required"
+        ]
+      }
+    },
+    {
+      "name": "unavailable mode cannot claim estimated capture",
+      "report": {
+        "platform": "android",
+        "captureMode": "unavailable",
+        "backgroundExecution": "fgs-special-use",
+        "clockSource": "elapsed-realtime-nanos",
+        "measurementTier": "estimated",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": true,
+        "reasons": [
+          "android-capture-timing-unverified",
+          "fgs-special-use-play-review-required"
+        ]
+      }
+    },
+    {
+      "name": "no background execution cannot claim active Android capture",
+      "report": {
+        "platform": "android",
+        "captureMode": "dual-source-monotonic",
+        "backgroundExecution": "none",
+        "clockSource": "elapsed-realtime-nanos",
+        "measurementTier": "estimated",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": true,
+        "reasons": [
+          "android-capture-timing-unverified",
+          "fgs-special-use-play-review-required"
+        ]
+      }
+    },
+    {
+      "name": "capability cannot self-certify qualification",
+      "report": {
+        "platform": "android",
+        "captureMode": "dual-source-monotonic",
+        "backgroundExecution": "fgs-special-use",
+        "clockSource": "elapsed-realtime-nanos",
+        "measurementTier": "qualified",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": true,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": true,
+        "reasons": [
+          "android-capture-timing-unverified",
+          "fgs-special-use-play-review-required"
+        ]
+      }
+    },
+    {
+      "name": "non-iOS cannot claim entitlement review",
+      "report": {
+        "platform": "android",
+        "captureMode": "dual-source-monotonic",
+        "backgroundExecution": "fgs-special-use",
+        "clockSource": "elapsed-realtime-nanos",
+        "measurementTier": "estimated",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": true,
+        "playPolicyReviewRequired": true,
+        "reasons": [
+          "android-capture-timing-unverified",
+          "fgs-special-use-play-review-required"
+        ]
+      }
+    },
+    {
+      "name": "running capture cannot report disabled reason",
+      "report": {
+        "platform": "android",
+        "captureMode": "dual-source-monotonic",
+        "backgroundExecution": "fgs-special-use",
+        "clockSource": "elapsed-realtime-nanos",
+        "measurementTier": "estimated",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": true,
+        "reasons": [
+          "fgs-capture-disabled-no-backfill"
+        ]
+      }
+    },
+    {
+      "name": "desktop cannot claim Android reasons",
+      "report": {
+        "platform": "macos",
+        "captureMode": "event-driven-live",
+        "backgroundExecution": "continuous-agent",
+        "clockSource": "mach-absolute-time",
+        "measurementTier": "unknown",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": false,
+        "reasons": [
+          "usage-permission-missing"
+        ]
+      }
+    },
+    {
+      "name": "iOS hardware pending reason requires review",
+      "report": {
+        "platform": "ios",
+        "captureMode": "aggregate-only",
+        "backgroundExecution": "os-sandboxed",
+        "clockSource": "wall-clock-only",
+        "measurementTier": "unavailable",
+        "supportsLiveTransitions": false,
+        "supportsIntervalTimeline": false,
+        "supportsOverlapBounds": false,
+        "requiresEntitlementReview": false,
+        "playPolicyReviewRequired": false,
+        "reasons": [
+          "ios-hardware-verification-pending"
+        ]
+      }
+    }
+  ]
+}

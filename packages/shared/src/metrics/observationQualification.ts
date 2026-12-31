@@ -14,6 +14,7 @@ import {
   type TimelineDevice,
   type TimelineWindow,
 } from './activityTimeline';
+import type { PeerClockSession } from './peerClock';
 import {
   alignMonotonicInterval,
   type UncertaintyComponents,
@@ -73,12 +74,25 @@ const REASONS: ReadonlySet<string> = new Set([
   'poll-evidence-unverified',
   'duplicate-query',
   'android-timing-unverified',
+  'screen-interactive',
+  'interactive-not-user-activity',
+  'live-state-blocked',
+  'live-state-mismatch',
+  'ambiguous-event-order',
+  'replay-window-exceeded',
+  'late-event-outside-overlap',
+  'boot-count-changed',
+  'timezone-changed',
+  'service-interrupted',
+  'service-timeout',
+  'wall-clock-changed',
 ]);
 
 export type PlatformSource = 'macos' | 'windows' | 'android' | 'ios';
 export type ObservationKind =
   | 'foreground-active'
   | 'confirmed-inactive'
+  | 'device-state-interactive'
   | 'unavailable'
   | 'unknown-gap';
 export type EvidenceQuality =
@@ -124,6 +138,7 @@ export interface QualificationInput {
   revision: number;
   observations: unknown;
   anchor: VerifiedTimeAnchor | null;
+  peerClock?: PeerClockSession;
   policy: ClockPolicy;
 }
 
@@ -144,6 +159,7 @@ const SOURCES: ReadonlySet<string> = new Set<PlatformSource>(['macos', 'windows'
 const KINDS: ReadonlySet<string> = new Set<ObservationKind>([
   'foreground-active',
   'confirmed-inactive',
+  'device-state-interactive',
   'unavailable',
   'unknown-gap',
 ]);
@@ -276,6 +292,17 @@ export function qualifyObservations(input: QualificationInput): QualificationRes
       reasons.add('ios-aggregate-only-unavailable');
       continue;
     }
+    if (obs.kind === 'device-state-interactive') {
+      unknownObservationCount++;
+      reasons.add('interactive-not-user-activity');
+      continue;
+    }
+    if (obs.source === 'android' && obs.evidenceQuality === 'monotonic-mapped') {
+      unknownObservationCount++;
+      unalignedEncountered = true;
+      reasons.add('android-timing-unverified');
+      continue;
+    }
     if (obs.kind === 'unknown-gap' || obs.kind === 'unavailable') {
       unknownObservationCount++;
       reasons.add(obs.reason ?? obs.kind);
@@ -297,6 +324,13 @@ export function qualifyObservations(input: QualificationInput): QualificationRes
       reasons.add(obs.reason ?? 'no-evidence');
       continue;
     }
+    // The remaining active/inactive intervals require affirmative evidence.
+    // Diagnostic reasons describe a gap, invalid state or missing evidence.
+    if (obs.reason !== null) {
+      unknownObservationCount++;
+      reasons.add(obs.reason);
+      continue;
+    }
     if (
       obs.clockId === null ||
       obs.monoStartMs === null ||
@@ -314,32 +348,32 @@ export function qualifyObservations(input: QualificationInput): QualificationRes
       reasons.add('no-verified-time-anchor');
       continue;
     }
-    if (obs.clockId !== input.anchor.anchor.clockId) {
+    if (!input.peerClock && obs.clockId !== input.anchor.anchor.clockId) {
       unknownObservationCount++;
       unalignedEncountered = true;
       reasons.add('clock-era-mismatch');
       continue;
     }
-    if (obs.monoStartMs < input.anchor.anchor.receivedMonoMs) {
+    if (!input.peerClock && obs.monoStartMs < input.anchor.anchor.receivedMonoMs) {
       unknownObservationCount++;
       unalignedEncountered = true;
       reasons.add('observation-predates-anchor');
       continue;
     }
 
-    const aligned = alignMonotonicInterval(
-      input.anchor,
-      input.anchor.anchor.clockId,
-      obs.monoStartMs,
-      obs.monoEndMs,
-      input.policy,
-      obs.captureLatencyMs,
-      obs.samplingUncertaintyMs,
-    );
+    const aligned = input.peerClock
+      ? input.peerClock.align(
+          device.deviceId, obs.clockId, obs.monoStartMs, obs.monoEndMs, input.anchor,
+          input.policy, obs.captureLatencyMs, obs.samplingUncertaintyMs, obs.extraRoundingMs,
+        )
+      : alignMonotonicInterval(
+          input.anchor, input.anchor.anchor.clockId, obs.monoStartMs, obs.monoEndMs,
+          input.policy, obs.captureLatencyMs, obs.samplingUncertaintyMs,
+        );
     if (!aligned) {
       unknownObservationCount++;
       unalignedEncountered = true;
-      reasons.add('anchor-expired-or-out-of-range');
+      reasons.add(input.peerClock ? 'peer-clock-unaligned' : 'anchor-expired-or-out-of-range');
       continue;
     }
 

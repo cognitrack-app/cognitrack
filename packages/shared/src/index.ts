@@ -21,3 +21,6 @@ export * from "./derivedReadModel";
 export * from "./metrics/activityTimeline";
 export * from "./metrics/clockProvenance";
 export * from "./metrics/observationQualification";
+
+export * from "./metrics/evidenceContract";
+export * from "./metrics/peerClock";

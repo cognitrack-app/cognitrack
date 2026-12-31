@@ -89,6 +89,7 @@ export interface UncertaintyComponents {
   captureLatencyMs: number;
   roundingMs: number;
   samplingMs: number;
+  peerClockMs?: number;
   totalMs: number;
 }
 
