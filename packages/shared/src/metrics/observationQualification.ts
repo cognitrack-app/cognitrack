@@ -14,6 +14,7 @@ import {
   type TimelineDevice,
   type TimelineWindow,
 } from './activityTimeline';
+import type { PeerClockSession } from './peerClock';
 import {
   alignMonotonicInterval,
   type UncertaintyComponents,
@@ -137,6 +138,7 @@ export interface QualificationInput {
   revision: number;
   observations: unknown;
   anchor: VerifiedTimeAnchor | null;
+  peerClock?: PeerClockSession;
   policy: ClockPolicy;
 }
 
@@ -346,32 +348,32 @@ export function qualifyObservations(input: QualificationInput): QualificationRes
       reasons.add('no-verified-time-anchor');
       continue;
     }
-    if (obs.clockId !== input.anchor.anchor.clockId) {
+    if (!input.peerClock && obs.clockId !== input.anchor.anchor.clockId) {
       unknownObservationCount++;
       unalignedEncountered = true;
       reasons.add('clock-era-mismatch');
       continue;
     }
-    if (obs.monoStartMs < input.anchor.anchor.receivedMonoMs) {
+    if (!input.peerClock && obs.monoStartMs < input.anchor.anchor.receivedMonoMs) {
       unknownObservationCount++;
       unalignedEncountered = true;
       reasons.add('observation-predates-anchor');
       continue;
     }
 
-    const aligned = alignMonotonicInterval(
-      input.anchor,
-      input.anchor.anchor.clockId,
-      obs.monoStartMs,
-      obs.monoEndMs,
-      input.policy,
-      obs.captureLatencyMs,
-      obs.samplingUncertaintyMs,
-    );
+    const aligned = input.peerClock
+      ? input.peerClock.align(
+          device.deviceId, obs.clockId, obs.monoStartMs, obs.monoEndMs, input.anchor,
+          input.policy, obs.captureLatencyMs, obs.samplingUncertaintyMs, obs.extraRoundingMs,
+        )
+      : alignMonotonicInterval(
+          input.anchor, input.anchor.anchor.clockId, obs.monoStartMs, obs.monoEndMs,
+          input.policy, obs.captureLatencyMs, obs.samplingUncertaintyMs,
+        );
     if (!aligned) {
       unknownObservationCount++;
       unalignedEncountered = true;
-      reasons.add('anchor-expired-or-out-of-range');
+      reasons.add(input.peerClock ? 'peer-clock-unaligned' : 'anchor-expired-or-out-of-range');
       continue;
     }
 

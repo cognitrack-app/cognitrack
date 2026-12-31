@@ -1,0 +1,38 @@
+{
+  "policy": {
+    "maxRoundTripMs": 200,
+    "maxAgeMs": 10000,
+    "maxRelativeDriftPpm": 0,
+    "timestampErrorMs": 2,
+    "maxUncertaintyMs": 100,
+    "maxWallJumpMs": 50
+  },
+  "request": {"version":1,"sessionId":"pair-1","fromClockId":"desk","toClockId":"phone","sequence":1},
+  "reply": {"version":1,"sessionId":"pair-1","fromClockId":"phone","toClockId":"desk","sequence":1,"receivedMonoMs":5010,"sentMonoMs":5014},
+  "integration": {
+    "anchor": {"authorityId":"synthetic","protocol":"nts","authenticated":true,"accuracyBoundVerified":true,"clockId":"desk","sentMonoMs":900,"receivedMonoMs":910,"serverEpochMs":1735000000000,"serverErrorMs":5,"resolutionMs":1},
+    "policy": {"maxRoundTripMs":200,"maxAgeMs":10000,"maxDriftPpm":1000},
+    "device": {"deviceId":"device-B","deviceType":"phone"},
+    "window": {"startMs":1735000000000,"endMs":1735000060000},
+    "observation": {"source":"android","kind":"foreground-active","evidenceQuality":"monotonic-bracketed","clockId":"phone","monoStartMs":5100,"monoEndMs":5200,"captureLatencyMs":1,"samplingUncertaintyMs":2,"extraRoundingMs":3,"reason":null},
+    "expectedSpan": {"startMs":1735000000195,"endMs":1735000000295,"state":"active"},
+    "expectedUncertaintyMs":30
+  },
+  "cases": [
+    {"name":"offset ahead with responder processing","times":[1000,5010,5014,1024],"span":[5100,5200],"now":1300,"expected":[1100,1200,12]},
+    {"name":"odd round trip rounds outwards","times":[1000,5010,5014,1025],"span":[5100,5200],"now":1300,"expected":[1100,1200,13]},
+    {"name":"peer behind with zero delay","times":[10000,100,100,10000],"span":[101,200],"now":10200,"expected":[10001,10100,2]},
+    {"name":"asymmetric delay includes zero outbound latency","times":[1000,5000,5000,1040],"span":[5020,5060],"now":1200,"expected":[1040,1080,22]},
+    {"name":"relative drift widens bounds","times":[1000,5010,5014,1024],"span":[5100,6000],"now":2300,"policy":{"maxRelativeDriftPpm":1000},"expected":[1100,2000,13]},
+    {"name":"older valid and newer tighter intersection","times":[1000,5010,5014,1024],"next":[1100,5101,5102,1103],"span":[5200,5300],"now":1400,"expected":[1200,1300,3]},
+    {"name":"no retrospective conversion","times":[1000,5010,5014,1024],"span":[5013,5100],"now":1300,"expected":null},
+    {"name":"late edge may still be in future","times":[1000,5010,5014,1024],"span":[5100,5200],"now":1211,"expected":null},
+    {"name":"round trip over configured limit","times":[1000,5010,5014,1201],"span":[5300,5400],"now":1700,"reject":true,"expected":null},
+    {"name":"impossible responder duration","times":[1000,5010,5040,1024],"span":[5100,5200],"now":1300,"reject":true,"expected":null},
+    {"name":"backward peer tick","times":[1000,5010,5009,1024],"span":[5100,5200],"now":1300,"reject":true,"expected":null},
+    {"name":"uncertainty above application ceiling","times":[1000,5010,5014,1024],"span":[5100,5200],"now":1300,"policy":{"maxUncertaintyMs":11},"expected":null},
+    {"name":"expiry measured from local send","times":[1000,5010,5014,1024],"span":[5100,5200],"now":11001,"expected":null},
+    {"name":"inclusive expiry","times":[1000,5010,5014,1024],"span":[5100,5200],"now":11000,"expected":[1100,1200,12]},
+    {"name":"nonpositive span","times":[1000,5010,5014,1024],"span":[5200,5200],"now":1300,"expected":null}
+  ]
+}
