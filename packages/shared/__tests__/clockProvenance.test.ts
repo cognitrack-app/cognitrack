@@ -181,7 +181,7 @@ describe('observation qualification and normalization (Phase 5B.2E)', () => {
         {
           source: 'android',
           kind: 'foreground-active',
-          evidenceQuality: 'monotonic-mapped',
+          evidenceQuality: 'monotonic-bracketed',
           clockId: 'boot-A',
           monoStartMs: 12000,
           monoEndMs: 42000,
@@ -257,7 +257,7 @@ describe('independent provenance regressions', () => {
       if (!deskSpans.length || !phoneSpans.length) continue;
       const d = qualify(deskSpans.map(([s,e]) => mk(s!,e!)), window);
       const p = qualifyObservations({device: phone, window, revision: 1, anchor:a.verified, policy,
-        observations: phoneSpans.map(([s,e]) => mk(s!+200,e!+200,{source:'android',evidenceQuality:'monotonic-mapped',clockId:'phone-clock'}))});
+        observations: phoneSpans.map(([s,e]) => mk(s!+200,e!+200,{source:'android',evidenceQuality:'monotonic-bracketed',clockId:'phone-clock'}))});
       const actual = (spans: number[][]) => {
         const points = new Set<number>();
         for (const [s,e] of spans) {
