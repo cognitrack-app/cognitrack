@@ -405,7 +405,7 @@
       }
     },
     {
-      "name": "android monotonic-mapped accepts mapped span and rejects wall-only history",
+      "name": "Android direct synthetic bracket qualifies while wall-only history remains unaligned",
       "device": {
         "deviceId": "phone-A",
         "deviceType": "phone"
@@ -719,6 +719,211 @@
             "samplingMs": 5000,
             "totalMs": 5084
           }
+        }
+      }
+    },
+    {
+      "name": "wall-mapping-unverified cannot certify foreground-active",
+      "device": {
+        "deviceId": "phone-A",
+        "deviceType": "phone"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 2,
+      "useAnchor": true,
+      "observations": [
+        {
+          "source": "android",
+          "kind": "foreground-active",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-A",
+          "monoStartMs": 2100,
+          "monoEndMs": 7100,
+          "captureLatencyMs": 25,
+          "samplingUncertaintyMs": 2000,
+          "extraRoundingMs": 2000,
+          "reason": "wall-mapping-unverified"
+        }
+      ],
+      "expected": {
+        "status": "unavailable",
+        "snapshot": null,
+        "diagnostics": {
+          "acceptedObservationCount": 0,
+          "unknownObservationCount": 1,
+          "rejectedReasons": [
+            "wall-mapping-unverified"
+          ],
+          "boundaryClipped": false,
+          "maxUncertaintyMs": null,
+          "worstCaseUncertainty": null
+        }
+      }
+    },
+    {
+      "name": "screen-interactive cannot certify confirmed-inactive",
+      "device": {
+        "deviceId": "phone-A",
+        "deviceType": "phone"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 2,
+      "useAnchor": true,
+      "observations": [
+        {
+          "source": "android",
+          "kind": "confirmed-inactive",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-A",
+          "monoStartMs": 2100,
+          "monoEndMs": 7100,
+          "captureLatencyMs": 25,
+          "samplingUncertaintyMs": 2000,
+          "extraRoundingMs": 2000,
+          "reason": "screen-interactive"
+        }
+      ],
+      "expected": {
+        "status": "unavailable",
+        "snapshot": null,
+        "diagnostics": {
+          "acceptedObservationCount": 0,
+          "unknownObservationCount": 1,
+          "rejectedReasons": [
+            "screen-interactive"
+          ],
+          "boundaryClipped": false,
+          "maxUncertaintyMs": null,
+          "worstCaseUncertainty": null
+        }
+      }
+    },
+    {
+      "name": "live-state-blocked cannot certify foreground-active",
+      "device": {
+        "deviceId": "phone-A",
+        "deviceType": "phone"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 2,
+      "useAnchor": true,
+      "observations": [
+        {
+          "source": "android",
+          "kind": "foreground-active",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-A",
+          "monoStartMs": 2100,
+          "monoEndMs": 7100,
+          "captureLatencyMs": 25,
+          "samplingUncertaintyMs": 2000,
+          "extraRoundingMs": 2000,
+          "reason": "live-state-blocked"
+        }
+      ],
+      "expected": {
+        "status": "unavailable",
+        "snapshot": null,
+        "diagnostics": {
+          "acceptedObservationCount": 0,
+          "unknownObservationCount": 1,
+          "rejectedReasons": [
+            "live-state-blocked"
+          ],
+          "boundaryClipped": false,
+          "maxUncertaintyMs": null,
+          "worstCaseUncertainty": null
+        }
+      }
+    },
+    {
+      "name": "permission-lost cannot certify foreground-active",
+      "device": {
+        "deviceId": "phone-A",
+        "deviceType": "phone"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 2,
+      "useAnchor": true,
+      "observations": [
+        {
+          "source": "android",
+          "kind": "foreground-active",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-A",
+          "monoStartMs": 2100,
+          "monoEndMs": 7100,
+          "captureLatencyMs": 25,
+          "samplingUncertaintyMs": 2000,
+          "extraRoundingMs": 2000,
+          "reason": "permission-lost"
+        }
+      ],
+      "expected": {
+        "status": "unavailable",
+        "snapshot": null,
+        "diagnostics": {
+          "acceptedObservationCount": 0,
+          "unknownObservationCount": 1,
+          "rejectedReasons": [
+            "permission-lost"
+          ],
+          "boundaryClipped": false,
+          "maxUncertaintyMs": null,
+          "worstCaseUncertainty": null
+        }
+      }
+    },
+    {
+      "name": "ambiguous-event-order cannot certify confirmed-inactive",
+      "device": {
+        "deviceId": "phone-A",
+        "deviceType": "phone"
+      },
+      "window": {
+        "startMs": 1734998400000,
+        "endMs": 1735084800000
+      },
+      "revision": 2,
+      "useAnchor": true,
+      "observations": [
+        {
+          "source": "android",
+          "kind": "confirmed-inactive",
+          "evidenceQuality": "monotonic-bracketed",
+          "clockId": "boot-A",
+          "monoStartMs": 2100,
+          "monoEndMs": 7100,
+          "captureLatencyMs": 25,
+          "samplingUncertaintyMs": 2000,
+          "extraRoundingMs": 2000,
+          "reason": "ambiguous-event-order"
+        }
+      ],
+      "expected": {
+        "status": "unavailable",
+        "snapshot": null,
+        "diagnostics": {
+          "acceptedObservationCount": 0,
+          "unknownObservationCount": 1,
+          "rejectedReasons": [
+            "ambiguous-event-order"
+          ],
+          "boundaryClipped": false,
+          "maxUncertaintyMs": null,
+          "worstCaseUncertainty": null
         }
       }
     }
