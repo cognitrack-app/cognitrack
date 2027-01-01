@@ -1,3 +1,9 @@
+import { bound, duration, intersect, order, union } from './timelineIntervals';
+import { explainMeasurements, type MeasurementIntegrity } from './measurementIntegrity';
+import { localDayWindow } from './localDay';
+export { localDayWindow };
+export type { MeasurementIntegrity };
+
 /**
  * Local-only observed activity contract. All intervals are half-open [start,end)
  * on an explicit absolute-time window. Missing intervals are unknown, not idle.
@@ -68,11 +74,6 @@ function parseIdentity(deviceId: unknown, deviceType: unknown): TimelineDevice {
 function sameWindow(a: TimelineWindow, b: TimelineWindow): boolean {
   return a.startMs === b.startMs && a.endMs === b.endMs;
 }
-const order = (a: TimelineWindow, b: TimelineWindow): number => a.startMs - b.startMs || a.endMs - b.endMs;
-function duration(intervals: TimelineWindow[]): number {
-  return intervals.reduce((sum, i) => sum + i.endMs - i.startMs, 0);
-}
-
 /** Strict wire-shaped decoder before any aggregation. Duplicate agreeing
  * spans coalesce; contradictory state evidence cannot be silently resolved. */
 export function parseActivitySnapshot(value: unknown): ActivitySnapshot {
@@ -136,35 +137,6 @@ export function applyActivitySnapshot(existing: unknown, incoming: unknown): Act
   return existing === null ? next : chooseLatest(parseActivitySnapshot(existing), next);
 }
 
-function union(intervals: TimelineWindow[]): TimelineWindow[] {
-  const result: TimelineWindow[] = [];
-  for (const x of [...intervals].sort(order)) {
-    const last = result[result.length - 1];
-    if (last && x.startMs <= last.endMs) last.endMs = Math.max(last.endMs, x.endMs);
-    else result.push({ ...x });
-  }
-  return result;
-}
-function intersect(a: TimelineWindow[], b: TimelineWindow[]): TimelineWindow[] {
-  const result: TimelineWindow[] = [];
-  let i = 0, j = 0;
-  while (i < a.length && j < b.length) {
-    const left = a[i]!, right = b[j]!;
-    const startMs = Math.max(left.startMs, right.startMs), endMs = Math.min(left.endMs, right.endMs);
-    if (endMs > startMs) result.push({ startMs, endMs });
-    if (left.endMs <= right.endMs) i++;
-    else j++;
-  }
-  return result;
-}
-function bound(spans: ActivitySpan[], w: TimelineWindow, uncertainty: number, upper: boolean): TimelineWindow[] {
-  const shift = upper ? -uncertainty : uncertainty;
-  return union(spans.flatMap(s => {
-    const startMs = Math.max(w.startMs, s.startMs + shift), endMs = Math.min(w.endMs, s.endMs - shift);
-    return endMs > startMs ? [{ startMs, endMs }] : [];
-  }));
-}
-
 type AlignedSnapshot = ActivitySnapshot & { clockUncertaintyMs: number };
 type Transition = { source: AlignedSnapshot; at: number; kind: 'start' | 'stop'; idle: ActivitySpan };
 function observedTransitions(source: AlignedSnapshot): Transition[] {
@@ -193,9 +165,9 @@ function coversInactive(source: AlignedSnapshot, from: number, to: number): bool
  * with positive observed activity and definite inactivity evidence through
  * the handoff. Adjacent boundaries prevent pairing across intervening changes.
  * This intentionally misses ambiguous transitions; it never measures attention. */
-function handoffs(sources: AlignedSnapshot[], maxGap: number): { handoffCandidates: number; phoneDesktopHandoffCandidates: number } {
+function handoffs(sources: AlignedSnapshot[], maxGap: number) {
   // Independent v2 brackets do not prove a shared transition boundary.
-  if (sources.some(s => s.version === 2)) return { handoffCandidates: 0, phoneDesktopHandoffCandidates: 0 };
+  if (sources.some(s => s.version === 2)) return { handoffCandidates: 0, phoneDesktopHandoffCandidates: 0, ambiguous: false };
   const transitions = sources.flatMap(observedTransitions).sort((a, b) => a.at - b.at ||
     (a.kind === b.kind ? 0 : a.kind === 'stop' ? -1 : 1));
   let handoffCandidates = 0, phoneDesktopHandoffCandidates = 0;
@@ -212,13 +184,11 @@ function handoffs(sources: AlignedSnapshot[], maxGap: number): { handoffCandidat
     handoffCandidates++;
     if (a.source.deviceType !== b.source.deviceType) phoneDesktopHandoffCandidates++;
   }
-  return { handoffCandidates, phoneDesktopHandoffCandidates };
+  const ambiguous = transitions.some((edge, i) => transitions[i + 2]?.at === edge.at);
+  return { handoffCandidates, phoneDesktopHandoffCandidates, ambiguous };
 }
 
-/** Aggregate only an account-scoped, explicitly expected set of installations.
- * Bounds describe supplied observations, not the unobserved parts of the day.
- * A missing or unaligned expected source makes the joint result unavailable. */
-export function aggregateActivityTimeline(windowInput: unknown, devicesInput: unknown, snapshotsInput: unknown, gapInput: unknown): TimelineResult {
+function prepare(windowInput: unknown, devicesInput: unknown, snapshotsInput: unknown, gapInput: unknown) {
   const w = parseWindow(windowInput);
   if (!Array.isArray(devicesInput) || devicesInput.length > MAX_DEVICES || !Array.isArray(snapshotsInput) ||
     snapshotsInput.length > MAX_SNAPSHOTS || !integer(gapInput, 0, MAX_HANDOFF_GAP_MS)) return invalid('input limits');
@@ -239,6 +209,11 @@ export function aggregateActivityTimeline(windowInput: unknown, devicesInput: un
     const prior = latest.get(s.deviceId);
     latest.set(s.deviceId, prior ? chooseLatest(prior, s) : s);
   }
+  return { w, devices, latest, gapInput };
+}
+type Prepared = ReturnType<typeof prepare>;
+
+function observedTimeline({ w, devices, latest }: Prepared, counts: ReturnType<typeof handoffs>): TimelineResult {
   const sources: AlignedSnapshot[] = [];
   const coverage: TimelineCoverage[] = devices.map(d => {
     const s = latest.get(d.deviceId);
@@ -273,7 +248,8 @@ export function aggregateActivityTimeline(windowInput: unknown, devicesInput: un
       phoneActiveTimeMs: hasPhone ? bounds('phone') : null,
       desktopActiveTimeMs: hasDesktop ? bounds('desktop') : null,
       phoneDesktopOverlapMs: hasPhone && hasDesktop ? bounds('overlap') : null,
-      ...handoffs(sources, gapInput),
+      handoffCandidates: counts.handoffCandidates,
+      phoneDesktopHandoffCandidates: counts.phoneDesktopHandoffCandidates,
     },
   };
 }
@@ -300,4 +276,65 @@ export function alignMonotonicTimestamp(anchor: ClockAnchor, clockId: string, at
   const uncertaintyMs = Math.ceil(rtt / 2) + anchor.serverErrorMs +
     Math.ceil((at - anchor.sentMonoMs + 1) * policy.maxDriftPpm / 1_000_000) + 1;
   return integer(epochMs, 0, MAX_EPOCH_MS) && integer(uncertaintyMs, 0, MAX_WINDOW_MS) ? { epochMs, uncertaintyMs } : null;
+}
+
+/** Only transitions internal to one trusted partition can be counted. Crop
+ * both neighbors before applying the existing endpoint and idle checks. */
+function transitionsFor(input: Prepared, slice = input.w) {
+  const sources: AlignedSnapshot[] = [];
+  for (const device of input.devices) {
+    const s = input.latest.get(device.deviceId);
+    if (!s || s.version !== 1 || s.clockUncertaintyMs === null || !s.spans.length) {
+      return { handoffCandidates: 0, phoneDesktopHandoffCandidates: 0, ambiguous: false };
+    }
+    const spans = sameWindow(slice, input.w) ? s.spans : s.spans
+      .filter(x => x.endMs > slice.startMs && x.startMs < slice.endMs)
+      .map(x => ({ ...x, startMs: Math.max(slice.startMs, x.startMs), endMs: Math.min(slice.endMs, x.endMs) }));
+    sources.push({ ...s, spans, clockUncertaintyMs: s.clockUncertaintyMs });
+  }
+  return handoffs(sources, input.gapInput);
+}
+
+function partition(input: Prepared, window: TimelineWindow, counts = transitionsFor(input, window)) {
+  return { window, latest: input.latest, handoffs: counts.handoffCandidates,
+    crossClass: counts.phoneDesktopHandoffCandidates, ambiguous: counts.ambiguous };
+}
+
+/** Compatibility API. Its bounds describe supplied observations only. */
+export function aggregateActivityTimeline(window: unknown, devices: unknown, snapshots: unknown, gap: unknown): TimelineResult {
+  const input = prepare(window, devices, snapshots, gap);
+  return observedTimeline(input, transitionsFor(input));
+}
+
+export interface MeasuredTimeline extends TimelineResult { integrity: MeasurementIntegrity }
+
+/** Use integrity.metrics for reporting. The older observed field is retained
+ * for comparisons and never fills in a gap in the reporting window. */
+export function measureActivityTimeline(window: unknown, devices: unknown, snapshots: unknown, gap: unknown): MeasuredTimeline {
+  const input = prepare(window, devices, snapshots, gap);
+  const counts = transitionsFor(input);
+  return { ...observedTimeline(input, counts), integrity: explainMeasurements(input.w, input.devices,
+    [partition(input, input.w, counts)], input.gapInput) };
+}
+
+/** Consume complete UTC-day replacements. Clip after uncertainty projection
+ * and keep independently revised UTC days separate even at exact midnight. */
+export function measureLocalDay(date: string, timeZone: string, devices: unknown, snapshots: unknown, gap: unknown) {
+  const window = localDayWindow(date, timeZone);
+  const policy = prepare(window, devices, [], gap);
+  const day = 86_400_000;
+  const groups = new Map<number, unknown[]>();
+  for (let t = Math.floor(window.startMs / day) * day; t < window.endMs; t += day) groups.set(t, []);
+  if (!Array.isArray(snapshots) || snapshots.length > MAX_SNAPSHOTS * groups.size) return invalid('day inputs');
+  for (const row of snapshots) {
+    const group = groups.get(row?.window?.startMs);
+    if (!group) return invalid('unexpected UTC partition');
+    group.push(row);
+  }
+  const parts = [...groups].map(([startMs, rows]) => {
+    const endMs = startMs + day;
+    const input = prepare({ startMs, endMs }, devices, rows, gap);
+    return partition(input, { startMs: Math.max(window.startMs, startMs), endMs: Math.min(window.endMs, endMs) });
+  });
+  return { date, timeZone, integrity: explainMeasurements(window, policy.devices, parts, policy.gapInput) };
 }

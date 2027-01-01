@@ -252,3 +252,30 @@ test('enrollment revocation during delivery cannot acknowledge pending work', as
   assert.throws(() => a.pending('second'), /retired/);
   assert.equal(f.open(0,false).journal.pending('second').length,1);
 });
+
+test('civil day joins UTC revisions once, survives restart and widens after withdrawal', async t => {
+  const f = fixture(t), j = f.open().journal;
+  const yesterday = day - DAY;
+  const snapshots = id => [yesterday, day].map(d => ({
+    ...snapshot(1, 1, d, id), version: 1,
+    spans: [{ startMs: d, endMs: d + DAY, state: 'active' }],
+  }));
+  j.commit(1, snapshots('desk'));
+  const read = journal => journal.calculateLocalDay('2026-12-23', 'Europe/Copenhagen', 100).integrity;
+  assert.equal(read(j).metrics.uniqueActiveTimeMs.value, null);
+  const a = f.open(1).journal, b = f.open(2).journal;
+  a.commit(1, snapshots('second'));
+  b.commit(1, snapshots('third'));
+  await a.flush('desk', async packet => j.receive('second', packet));
+  await b.flush('desk', async packet => j.receive('third', packet));
+  const r = read(j);
+  assert.deepEqual(r.jointCoverageMs, { lower: DAY, upper: DAY });
+  assert.deepEqual(r.metrics.deviceTimeMs.value, { lower: 3 * DAY, upper: 3 * DAY });
+  assert.equal(r.metrics.handoffCandidates.reason, 'partition-boundary');
+  assert.deepEqual(read(f.open(0, false).journal), r);
+  j.commit(2, [snapshot(2, 0, yesterday)]);
+  assert.deepEqual(read(j).jointUnknownMs, {lower: 3600000, upper: 3600000});
+  assert.equal(read(j).metrics.deviceTimeMs.availability, 'partial');
+  assert.equal(read(j).partitions[0].sources[0].revision, 2);
+  assert.equal(j.calculate(day, 100).integrity.jointUnknownMs.upper, 0);
+});
