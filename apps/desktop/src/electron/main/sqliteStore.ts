@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import type { AppEvent, Category, DeviceType } from '@cognitrack/shared';
 import { getTodayDateString } from './utils';
+import { ActivityReplay, type ReplayConfig } from './activityReplay';
 import { ActivitySnapshotJournal, type TimelineOwner } from './activitySnapshotJournal';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -62,7 +63,7 @@ export class SQLiteStore {
   private db: Database.Database;
   private readonly timelineJournal: ActivitySnapshotJournal | null;
 
-  constructor(dbDir: string, owner?: TimelineOwner) {
+  constructor(dbDir: string, private readonly owner?: TimelineOwner) {
     fs.mkdirSync(dbDir, { recursive: true });
 
     const dbPath = path.join(dbDir, 'cognitrack.db');
@@ -75,6 +76,11 @@ export class SQLiteStore {
 
     this.init();
     this.timelineJournal = owner ? new ActivitySnapshotJournal(this.db, owner) : null;
+  }
+
+  openActivityReplay(config: ReplayConfig, initialize = false): ActivityReplay {
+    if (!this.owner) throw new Error('Replay requires an authenticated account');
+    return new ActivityReplay(this.db, this.owner, config, initialize);
   }
 
   get activityTimeline(): ActivitySnapshotJournal {
