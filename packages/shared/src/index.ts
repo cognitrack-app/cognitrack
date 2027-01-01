@@ -24,3 +24,5 @@ export * from "./metrics/observationQualification";
 
 export * from "./metrics/evidenceContract";
 export * from "./metrics/peerClock";
+export * from "./metrics/liveTransitions";
+export * from "./metrics/confirmedTransitions";

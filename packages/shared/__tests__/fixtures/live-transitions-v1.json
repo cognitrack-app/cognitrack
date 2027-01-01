@@ -1,0 +1,43 @@
+{
+  "android": {
+    "version": 1, "source": "android", "streamId": "31a23aec-bc21-4356-afba-f0ce7e47c388",
+    "events": [
+      {"sequence": 3, "kind": "screen-off", "basis": "callback-receipt", "fromMonoMs": 5000, "toMonoMs": 5001},
+      {"sequence": 4, "kind": "screen-on", "basis": "callback-receipt", "fromMonoMs": 7000, "toMonoMs": 7000},
+      {"sequence": 5, "kind": "user-present", "basis": "callback-receipt", "fromMonoMs": 7000, "toMonoMs": 7001},
+      {"sequence": 6, "kind": "app-switch", "basis": "history-receipt", "fromMonoMs": 30000, "toMonoMs": 30001}
+    ]
+  },
+  "desktop": {
+    "version": 1, "source": "macos", "streamId": "89990148-1a66-408d-9a05-128262279a2a",
+    "events": [
+      {"sequence": 1, "kind": "tab-switch", "basis": "callback-receipt", "fromMonoMs": 3001, "toMonoMs": 3100},
+      {"sequence": 2, "kind": "app-switch", "basis": "poll-bracket", "fromMonoMs": 0, "toMonoMs": 5001},
+      {"sequence": 3, "kind": "became-idle", "basis": "poll-bracket", "fromMonoMs": 5000, "toMonoMs": 10001},
+      {"sequence": 4, "kind": "became-active", "basis": "poll-bracket", "fromMonoMs": 10000, "toMonoMs": 15001}
+    ]
+  },
+  "badEvents": [
+    {"url": "private"}, {"sequence": 7}, {"sequence": 3}, {"sequence": 4.5},
+    {"fromMonoMs": -1}, {"fromMonoMs": 7001}, {"toMonoMs": 7002},
+    {"kind": "foreground-active"}, {"basis": "poll-bracket"}, {"kind": "tab-switch"},
+    {"fromMonoMs": 4999, "toMonoMs": 4999}, {"toMonoMs": 9007199254740992}
+  ],
+  "confirmed": {
+    "desktop": [
+      {"sequence": 1, "state": "active", "monoMs": 1100},
+      {"sequence": 2, "state": "inactive", "monoMs": 1500},
+      {"sequence": 3, "state": "closed", "monoMs": 2000}
+    ],
+    "phone": [
+      {"sequence": 1, "state": "inactive", "monoMs": 5100},
+      {"sequence": 2, "state": "active", "monoMs": 5600},
+      {"sequence": 3, "state": "closed", "monoMs": 6000}
+    ],
+    "badEdges": [
+      {"sequence": 1}, {"sequence": 3}, {"monoMs": 5100}, {"monoMs": 5101},
+      {"monoMs": 6001}, {"state": "inactive"}, {"state": "interactive"},
+      {"state": "closed"}, {"reason": "history-receipt"}, {"uid": "private"}
+    ]
+  }
+}

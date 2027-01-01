@@ -194,8 +194,7 @@ function coversInactive(source: AlignedSnapshot, from: number, to: number): bool
  * the handoff. Adjacent boundaries prevent pairing across intervening changes.
  * This intentionally misses ambiguous transitions; it never measures attention. */
 function handoffs(sources: AlignedSnapshot[], maxGap: number): { handoffCandidates: number; phoneDesktopHandoffCandidates: number } {
-  // Independent brackets do not establish consecutive shared boundaries. Until
-  // a transition evidence contract exists, do not assert any handoff candidates.
+  // Independent v2 brackets do not prove a shared transition boundary.
   if (sources.some(s => s.version === 2)) return { handoffCandidates: 0, phoneDesktopHandoffCandidates: 0 };
   const transitions = sources.flatMap(observedTransitions).sort((a, b) => a.at - b.at ||
     (a.kind === b.kind ? 0 : a.kind === 'stop' ? -1 : 1));
