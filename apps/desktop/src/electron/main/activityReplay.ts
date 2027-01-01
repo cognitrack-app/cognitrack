@@ -28,6 +28,7 @@ interface Manifest {
   entries: Entry[];
 }
 
+const MANIFEST_SCHEMA = 'CREATE TABLE IF NOT EXISTS replay_manifest (generation TEXT PRIMARY KEY, body BLOB)';
 const DAY = 86_400_000;
 const RETENTION_OFFSET = 6 * DAY; // today and six preceding UTC partitions
 function windowFor(day: number) {
@@ -58,7 +59,7 @@ export class ActivityReplay {
   private readonly isCurrent: () => boolean;
 
   constructor(private readonly db: Database.Database, private readonly owner: TimelineOwner,
-      config: ReplayConfig, initialize: boolean) {
+      config: ReplayConfig, initialize: boolean | 'provision') {
     if (!owner.uid) throw new Error('Missing account');
     this.cipher = new ReplayCipher(owner.uid);
     this.acknowledgedCheckpoint = config.acknowledgedCheckpoint;
@@ -83,15 +84,16 @@ export class ActivityReplay {
     this.roster = this.devices.map(d => [...identity(d), digest(d.key)]);
     this.db.transaction(() => {
       this.db.exec(`
-        CREATE TABLE IF NOT EXISTS replay_manifest (
-          generation TEXT PRIMARY KEY, body BLOB
-        );
+        ${MANIFEST_SCHEMA};
         CREATE TABLE IF NOT EXISTS replay_days (
           device TEXT NOT NULL, day INTEGER NOT NULL, body BLOB NOT NULL,
           PRIMARY KEY(device, day)
         );
       `);
-      if (initialize) {
+      // Resume a vault write interrupted between SQLite setup and activation.
+      // Never recreate an established or retired generation.
+      if (initialize === true || (initialize === 'provision' &&
+          !db.prepare('SELECT 1 FROM replay_manifest WHERE generation=?').get(this.local.generation))) {
         if (db.prepare('SELECT 1 FROM replay_manifest WHERE body IS NOT NULL').get() ||
             db.prepare('SELECT 1 FROM replay_days').get()) throw new Error('Replay already initialized');
         db.prepare('INSERT INTO replay_manifest VALUES (?, ?)').run(this.local.generation,
@@ -274,12 +276,20 @@ export class ActivityReplay {
 
   /** Retain only the retired generation fence. A new enrollment needs fresh keys. */
   erase(): void {
-    this.owner.requireCurrent();
-    this.db.transaction(() => {
-      const changed = this.db.prepare('UPDATE replay_manifest SET body=NULL WHERE generation=? AND body IS NOT NULL')
-        .run(this.local.generation).changes;
-      if (changed) this.db.exec('DELETE FROM replay_days');
-      this.owner.requireCurrent();
+    this.check();
+    ActivityReplay.retire(this.db, this.owner, this.local.generation);
+  }
+
+  static retire(db: Database.Database, owner: TimelineOwner, generation: string): void {
+    owner.requireCurrent();
+    db.transaction(() => {
+      // A pending vault entry can precede even the first schema transaction.
+      db.exec(MANIFEST_SCHEMA);
+      db.prepare('INSERT OR IGNORE INTO replay_manifest(generation) VALUES (?)').run(generation);
+      const changed = db.prepare('UPDATE replay_manifest SET body=NULL WHERE generation=? AND body IS NOT NULL')
+        .run(generation).changes;
+      if (changed) db.exec('DELETE FROM replay_days');
+      owner.requireCurrent();
     }).immediate();
   }
 }
