@@ -78,7 +78,17 @@ export class SQLiteStore {
     this.timelineJournal = owner ? new ActivitySnapshotJournal(this.db, owner) : null;
   }
 
-  openActivityReplay(config: ReplayConfig, initialize = false): ActivityReplay {
+  requireLinkOwner(owner: TimelineOwner): void {
+    if (owner !== this.owner) throw new Error('Different account lease');
+    owner.requireCurrent();
+  }
+
+  retireReplay(owner: TimelineOwner, generation: string): void {
+    this.requireLinkOwner(owner);
+    ActivityReplay.retire(this.db, owner, generation);
+  }
+
+  openActivityReplay(config: ReplayConfig, initialize: boolean | 'provision' = false): ActivityReplay {
     if (!this.owner) throw new Error('Replay requires an authenticated account');
     return new ActivityReplay(this.db, this.owner, config, initialize);
   }
