@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { applyActivitySnapshot, parseActivitySnapshot, type ActivitySnapshot } from '@cognitrack/shared';
 
 export interface TimelineOwner {
+  readonly uid?: string;
   readonly deviceId: string;
   requireCurrent(): void;
 }

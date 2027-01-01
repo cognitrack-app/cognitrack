@@ -1,0 +1,31 @@
+# Phase 5B.3D — durable correction replay and offline synchronization
+
+Built from core `7cc21f2` and mobile `a6e1587`. This module is opt-in. The application does not start a live interval producer or a network transport. Existing scalar capture, sync, rules and UI are unchanged.
+
+## Recovery contract
+
+1. Call `openActivityReplay` on an authenticated account store with a current enrollment, trusted UTC time, installation generation, independent local key, a fixed list of expected peers and distinct pair keys. The caller must report the highest checkpoint already acknowledged by the native producer. Use `initialize` only for first enrollment. A normal reopen fails if the generation is absent, retired, keyed differently or behind the producer.
+2. Submit consecutive checkpoints starting at one to `commit`. A batch contains up to seven complete UTC-day replacements from the local installation. Include every day affected by a correction, including an explicit empty replacement when all evidence is withdrawn. The producer owns day partitioning, timestamp qualification and continuity. Diagnostic receipts from 5B.3C are ineligible.
+3. SQLite commits the encrypted day records, checkpoint, canonical batch digest and delivery state in one transaction. Acknowledge the native batch only after success, including an identical retry. Retained rows are authenticated again on retry. Corruption, gaps in local revisions, conflicting same-revision content and partial write failures stop the transaction.
+4. Call `flush` per peer when connected or on retry. Its injected sender takes ciphertext and returns the recipient's sealed receipt from `receive`. The caller owns retry scheduling. No transaction spans a transport call. Overlapping drains on one handle share a flight per peer. Different processes may deliver duplicates. The receiver commits before replying. An exact duplicate is harmless. A newer complete revision can supersede missing remote revisions. Older packets and receipts for superseded revisions cannot overwrite or acknowledge newer work.
+5. Call `calculate` with a UTC day and the handoff gap policy. It rebuilds from the current authenticated records and sorted expected installations using the existing timeline solver. No additive increments or persisted aggregate cache are involved. Missing, empty or unaligned expected evidence leaves the joint result unavailable. Independent v2 intervals remain independent.
+6. On disable, call `erase` while the account is still current. This deletes the replay rows and retains a retired generation marker. Logout invalidates the session handle. It does not erase the account's pending work. Re-enrollment requires a fresh generation and key material.
+
+## Storage and privacy decisions
+
+- The opt-in tables are created transactionally on first open. `replay_manifest` holds encrypted control state and `replay_days` holds encrypted per-device day snapshots. There is no plaintext fallback or import from the older `activity_snapshots` journal. SQLite indexes still expose pseudonymous device IDs, day keys and generation IDs locally. Deletion is logical and does not guarantee forensic removal of WAL pages or backups.
+- Seven UTC days are retained, including today. The horizon advances on open and successful transactions, including offline reads. It cannot move backwards within this database. An expired pending day is discarded. An expired incoming day receives no acknowledgement. A batch containing expired local work can advance its checkpoint without recreating that work.
+- Node crypto and Dart `cryptography` 2.9.0 use AES-256-GCM. Each envelope has a fresh 12-byte nonce, ciphertext and 16-byte tag. Authenticated context binds the format, account digest, purpose and both endpoint identities, types and generations. A receipt binds the exact packet digest. The local manifest also binds the configured roster and key fingerprints. Keys are injected and never written by the journal. Both peers holding a pair key are trusted. These checks do not prove the truth of a peer's measurements.
+- The mobile dependency and its single lockfile entry are intentional. The fixture uses synthetic keys only. SHA-256 of `replay-v1.json` is `68eb1c56b7829849c436fa9542c9f1286f771dabf930901fd761897096257b38`.
+
+## Verification
+
+- Core workspace build and 381 tests passed, including 10 replay tests. The derived-day fixture matched. Flutter analysis was clean and 293 tests passed, including nine replay tests. Local Flutter tests used cached SQLite with a temporary system hook. CI uses the normal hook.
+- Regression tests cover transactional multi-day failure, a desktop child exiting mid-write, restart after lost acknowledgement, concurrent sends, recipient and account isolation, stale revisions, changed ciphertext, mismatched receipts, empty corrections, expiry, generation retirement and an older database copy behind the producer checkpoint.
+- A separate local Node and Flutter exchange used two real SQLite stores and a temporary file channel. After a lost receipt and retry, both measured 2,000 ms of synthetic overlap. The correction reduced overlap to 1,000 ms, with 10,000 ms unique and 11,000 ms summed device time. Both recalculations survived restart and a stale packet. Captured cross-language ciphertext and receipts are exercised in both suites.
+- An independent desktop stress run covered 603 replacements, 603 duplicate producer retries, 86 database reopens and 704 sends. All 24 three-device reconciliation points matched an independent per-millisecond union.
+- Six Kotlin smoke entry points, SDK 36 Kotlin compilation, Swift authorization typechecking, the prior 10,000-session clock simulation and 361 transition cases passed locally.
+
+## Remaining release gates
+
+Production pairing, key storage, rotation and recovery, a trusted external checkpoint source, enrollment changes and an authenticated delivery service are future integration work. An older copy of both the database and external state cannot be detected by this module alone. Reinstall or uncertain restoration requires fresh enrollment. WAL settings are unchanged. Process-exit tests do not establish hard power-loss durability. No production cloud route, physical-device capture, live time authority, iOS interval ingestion or end-user handoff measurement was enabled.
