@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { aggregateActivityTimeline, applyActivitySnapshot, parseActivitySnapshot,
-  type ActivitySnapshot, type TimelineResult } from '@cognitrack/shared';
+  localDayWindow, measureActivityTimeline, measureLocalDay, type ActivitySnapshot, type MeasuredTimeline } from '@cognitrack/shared';
 import { digest, encode, identity, ReplayCipher, type ReplayDevice } from './replayCipher';
 import type { TimelineOwner } from './activitySnapshotJournal';
 
@@ -212,10 +212,20 @@ export class ActivityReplay {
     });
   }
 
-  calculate(day: number, maxGapMs: number): TimelineResult {
+  calculate(day: number, maxGapMs: number): MeasuredTimeline {
     const window = windowFor(day);
-    return this.transaction(m => aggregateActivityTimeline(window, this.registry(),
+    return this.transaction(m => measureActivityTimeline(window, this.registry(),
       m.entries.filter(e => e.day === day).map(e => this.load(e)), maxGapMs));
+  }
+
+  /** Read every intersecting revision inside one account transaction. */
+  calculateLocalDay(date: string, timeZone: string, maxGapMs: number) {
+    this.check();
+    const window = localDayWindow(date, timeZone);
+    const rows = this.transaction(m => m.entries
+      .filter(e => e.day < window.endMs && e.day + DAY > window.startMs)
+      .map(e => this.load(e)));
+    return measureLocalDay(date, timeZone, this.registry(), rows, maxGapMs);
   }
 
   pending(peerId: string) {

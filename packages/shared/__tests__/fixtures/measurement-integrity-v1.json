@@ -1,0 +1,329 @@
+{
+  "cases": [
+    {
+      "name": "exact overlap without false handoff",
+      "joint": {
+        "lower": 100,
+        "upper": 100
+      },
+      "overlap": {
+        "lower": 10,
+        "upper": 10
+      },
+      "handoffs": 0,
+      "reason": null
+    },
+    {
+      "name": "two phones and desktop do not multiply overlap",
+      "classJoint": {
+        "lower": 15,
+        "upper": 15
+      },
+      "joint": {
+        "lower": 5,
+        "upper": 5
+      },
+      "overlap": {
+        "lower": 15,
+        "upper": 100
+      },
+      "handoffs": null,
+      "reason": "incomplete-evidence"
+    },
+    {
+      "name": "uncertainty produces conservative lower and upper bounds",
+      "joint": {
+        "lower": 6,
+        "upper": 14
+      },
+      "overlap": {
+        "lower": 6,
+        "upper": 100
+      },
+      "handoffs": null,
+      "reason": "incomplete-evidence"
+    },
+    {
+      "name": "ordered observed handoff despite bounded clock uncertainty",
+      "joint": {
+        "lower": 94,
+        "upper": 100
+      },
+      "overlap": {
+        "lower": 0,
+        "upper": 2
+      },
+      "handoffs": 1,
+      "reason": "incomplete-evidence"
+    },
+    {
+      "name": "unknown clock makes cross-device result unavailable",
+      "joint": {
+        "lower": 0,
+        "upper": 0
+      },
+      "overlap": null,
+      "handoffs": null,
+      "reason": "unaligned"
+    },
+    {
+      "name": "missing expected device is not observed zero",
+      "joint": {
+        "lower": 0,
+        "upper": 0
+      },
+      "overlap": null,
+      "handoffs": null,
+      "reason": "missing"
+    },
+    {
+      "name": "empty snapshot does not prove inactivity",
+      "joint": {
+        "lower": 0,
+        "upper": 0
+      },
+      "overlap": null,
+      "handoffs": null,
+      "reason": "no-observations"
+    },
+    {
+      "name": "fully observed inactivity is measured zero",
+      "joint": {
+        "lower": 100,
+        "upper": 100
+      },
+      "overlap": {
+        "lower": 0,
+        "upper": 0
+      },
+      "handoffs": 0,
+      "reason": null
+    },
+    {
+      "name": "single device cannot establish phone-desktop overlap",
+      "joint": {
+        "lower": 20,
+        "upper": 20
+      },
+      "overlap": null,
+      "handoffs": null,
+      "reason": "insufficient-devices"
+    },
+    {
+      "name": "uncertainty makes order ambiguous",
+      "joint": {
+        "lower": 79,
+        "upper": 100
+      },
+      "overlap": {
+        "lower": 0,
+        "upper": 11
+      },
+      "handoffs": null,
+      "reason": "incomplete-evidence"
+    },
+    {
+      "name": "touching half-open intervals are not overlap",
+      "joint": {
+        "lower": 100,
+        "upper": 100
+      },
+      "overlap": {
+        "lower": 0,
+        "upper": 0
+      },
+      "handoffs": 1,
+      "reason": null
+    },
+    {
+      "name": "handoff gap exceeding threshold is not counted",
+      "joint": {
+        "lower": 100,
+        "upper": 100
+      },
+      "overlap": {
+        "lower": 0,
+        "upper": 0
+      },
+      "handoffs": 0,
+      "reason": null
+    },
+    {
+      "name": "three distinct ordered handoffs on the same pair",
+      "joint": {
+        "lower": 100,
+        "upper": 100
+      },
+      "overlap": {
+        "lower": 0,
+        "upper": 0
+      },
+      "handoffs": 3,
+      "reason": null
+    },
+    {
+      "name": "same-type handoff is not a phone-desktop handoff",
+      "joint": {
+        "lower": 100,
+        "upper": 100
+      },
+      "overlap": null,
+      "handoffs": 1,
+      "reason": null
+    },
+    {
+      "name": "third aligned inactive installation permits one handoff",
+      "joint": {
+        "lower": 100,
+        "upper": 100
+      },
+      "overlap": {
+        "lower": 0,
+        "upper": 0
+      },
+      "handoffs": 1,
+      "reason": null
+    },
+    {
+      "name": "three simultaneous boundaries are ambiguous",
+      "joint": {
+        "lower": 100,
+        "upper": 100
+      },
+      "overlap": {
+        "lower": 60,
+        "upper": 60
+      },
+      "handoffs": null,
+      "reason": "ambiguous-transitions"
+    }
+  ],
+  "days": [
+    {
+      "date": "2024-02-29",
+      "zone": "UTC",
+      "window": {
+        "startMs": 1709164800000,
+        "endMs": 1709251200000
+      }
+    },
+    {
+      "date": "2026-03-29",
+      "zone": "Europe/Copenhagen",
+      "window": {
+        "startMs": 1774738800000,
+        "endMs": 1774821600000
+      }
+    },
+    {
+      "date": "2026-10-25",
+      "zone": "Europe/Copenhagen",
+      "window": {
+        "startMs": 1792879200000,
+        "endMs": 1792969200000
+      }
+    },
+    {
+      "date": "2026-03-08",
+      "zone": "America/New_York",
+      "window": {
+        "startMs": 1772946000000,
+        "endMs": 1773028800000
+      }
+    },
+    {
+      "date": "2026-11-01",
+      "zone": "America/New_York",
+      "window": {
+        "startMs": 1793505600000,
+        "endMs": 1793595600000
+      }
+    },
+    {
+      "date": "2026-04-05",
+      "zone": "Australia/Lord_Howe",
+      "window": {
+        "startMs": 1775307600000,
+        "endMs": 1775395800000
+      }
+    },
+    {
+      "date": "2026-10-04",
+      "zone": "Australia/Lord_Howe",
+      "window": {
+        "startMs": 1791034200000,
+        "endMs": 1791118800000
+      }
+    },
+    {
+      "date": "2026-12-31",
+      "zone": "Asia/Kathmandu",
+      "window": {
+        "startMs": 1798654500000,
+        "endMs": 1798740900000
+      }
+    },
+    {
+      "date": "2027-01-01",
+      "zone": "Pacific/Kiritimati",
+      "window": {
+        "startMs": 1798711200000,
+        "endMs": 1798797600000
+      }
+    },
+    {
+      "date": "2018-11-04",
+      "zone": "America/Sao_Paulo",
+      "window": {
+        "startMs": 1541300400000,
+        "endMs": 1541383200000
+      }
+    },
+    {
+      "date": "2024-11-03",
+      "zone": "America/Havana",
+      "window": {
+        "startMs": 1730606400000,
+        "endMs": 1730696400000
+      }
+    }
+  ],
+  "invalidDays": [
+    [
+      "2026-02-29",
+      "UTC"
+    ],
+    [
+      "2026-01-31",
+      "Mars/Imaginary"
+    ],
+    [
+      "2026-01-31",
+      "+05:00"
+    ],
+    [
+      "2011-12-30",
+      "Pacific/Apia"
+    ],
+    [
+      "2026-01-31",
+      "europe/copenhagen"
+    ],
+    [
+      "1988-10-29",
+      "America/St_Johns"
+    ],
+    [
+      "1988-10-30",
+      "America/St_Johns"
+    ],
+    [
+      "2010-11-06",
+      "America/St_Johns"
+    ],
+    [
+      "2010-11-07",
+      "America/St_Johns"
+    ]
+  ]
+}
