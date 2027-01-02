@@ -1,4 +1,3 @@
-import { powerMonitor } from 'electron';
 import { performance } from 'node:perf_hooks';
 import { normalizeAppId, resolveCategory, type Category } from '@cognitrack/shared';
 import type { RawEventInsert, SQLiteStore } from './sqliteStore';
@@ -22,9 +21,38 @@ async function readNativeWindow(): Promise<ActiveWinResult | undefined> {
   return activeWin!({ accessibilityPermission: false, screenRecordingPermission: false });
 }
 
+type NativeMonitor = Pick<
+  typeof import('electron')['powerMonitor'],
+  'getSystemIdleTime' | 'getSystemIdleState' | 'on' | 'off'
+>;
+
+/**
+ * Electron provides powerMonitor at runtime. Outside the Electron runtime —
+ * for example, deterministic unit tests that inject TrackerDependencies — this
+ * module must remain loadable, so the native monitor is resolved defensively
+ * and fails loudly only if actually used without Electron.
+ */
+function loadNativePowerMonitor(): NativeMonitor {
+  try {
+    const electron = require('electron') as typeof import('electron');
+    if (!electron.powerMonitor) throw new Error('Missing native monitor');
+    return electron.powerMonitor;
+  } catch {
+    const unavailable = (): never => {
+      throw new Error('powerMonitor requires the Electron runtime');
+    };
+    return {
+      getSystemIdleTime: unavailable,
+      getSystemIdleState: unavailable,
+      on: unavailable,
+      off: unavailable,
+    };
+  }
+}
+
 interface TrackerDependencies {
   platform?: NodeJS.Platform;
-  monitor: Pick<typeof powerMonitor, 'getSystemIdleTime' | 'getSystemIdleState' | 'on' | 'off'>;
+  monitor: NativeMonitor;
   readActiveWindow: () => Promise<ActiveWinResult | undefined>;
   setInterval: (fn: () => Promise<void>, ms: number) => ReturnType<typeof setInterval>;
   clearInterval: typeof clearInterval;
@@ -32,13 +60,28 @@ interface TrackerDependencies {
   monotonicNow: () => number;
 }
 const nativeDependencies: TrackerDependencies = {
-  monitor: powerMonitor,
+  monitor: loadNativePowerMonitor(),
   readActiveWindow: readNativeWindow,
   setInterval,
   clearInterval,
   now: Date.now,
   monotonicNow: () => performance.now(),
 };
+
+/**
+ * One bracketed poll observation for the Phase 5C.2 provenance pipeline
+ * (Phase 5B.2B DesktopCaptureProvenanceRecorder consumer). Contains no app
+ * name, window title, URL, or screen content — only timing, idle state, and
+ * the presence of a foreground app.
+ */
+export interface TrackerPollObservation {
+  pollStartMonoMs: number;
+  pollEndMonoMs: number;
+  wallMs: number;
+  idleState: 'active' | 'idle' | 'locked' | 'unknown';
+  idleSeconds: number | null;
+  hasForegroundApp: boolean;
+}
 
 type Foreground = { identity: string; appId: string; category: Category };
 type Sample = { started: number; wall: number; monotonic: number; idleSeconds: number; foreground: Foreground | null };
@@ -75,6 +118,8 @@ export class ActiveWindowTracker {
   private tabReadInFlight = false;
   private tabBaseline: { browserAppId: string; connectionId: string; windowId: number; tabId: number } | null = null;
   private tabObservedDay: string | null = null;
+  private beginObservation: (() => number) | null = null;
+  private pollObserver: ((observation: TrackerPollObservation, generation?: number) => void) | null = null;
 
   constructor(
     private readonly store: SQLiteStore,
@@ -91,6 +136,46 @@ export class ActiveWindowTracker {
     }
     return this.transitions.read(this.deps.now(), this.deps.monotonicNow());
   }
+
+  /**
+   * Phase 5C.2: attach the measurement-pipeline provenance feed. The observer
+   * receives one bracketed observation per eligible poll and must never break
+   * scalar capture: emissions are try/catch-guarded and inert when unset.
+   */
+  setPollObserver(observer: ((observation: TrackerPollObservation, generation?: number) => void) | null,
+    begin: (() => number) | null = null): void {
+    this.beginObservation = begin;
+    this.pollObserver = observer;
+  }
+
+  /** Fence the observer and recorder before any asynchronous window query. */
+  private beginProvenancePoll(started: number) {
+    const observer = this.pollObserver;
+    if (!observer) return null;
+    let generation: number | undefined;
+    try {
+      generation = this.beginObservation?.();
+    } catch {
+      return null;
+    }
+    return (hasForegroundApp: boolean, seconds: number | null) => {
+      if (observer !== this.pollObserver) return;
+      try {
+        observer({
+          pollStartMonoMs: started,
+          pollEndMonoMs: this.deps.monotonicNow(),
+          wallMs: this.deps.now(),
+          idleState: seconds === null ? this.lastIdleFailure : seconds >= IDLE_THRESHOLD_S ? 'idle' : 'active',
+          idleSeconds: seconds,
+          hasForegroundApp,
+        }, generation);
+      } catch {
+        console.warn('[tracker] Provenance poll observation failed');
+      }
+    };
+  }
+
+  private lastIdleFailure: 'locked' | 'unknown' = 'unknown';
 
   private valid(generation: number): boolean {
     return this.running && generation === this.generation && this.ownerIsCurrent() && !this.locked && !this.suspended;
@@ -150,10 +235,12 @@ export class ActiveWindowTracker {
   private readonly onResume = () => { this.suspended = false; this.resetObservation(); };
 
   private idleSeconds(): number | null {
+    this.lastIdleFailure = 'unknown';
     try {
       const state = this.deps.monitor.getSystemIdleState(IDLE_THRESHOLD_S);
       const seconds = this.deps.monitor.getSystemIdleTime();
-      if (state === 'locked' || state === 'unknown' || !Number.isFinite(seconds) || seconds < 0) return null;
+      if (state === 'locked') { this.lastIdleFailure = 'locked'; return null; }
+      if (state === 'unknown' || !Number.isFinite(seconds) || seconds < 0) return null;
       return seconds;
     } catch { return null; }
   }
@@ -208,8 +295,13 @@ export class ActiveWindowTracker {
 
   private async poll(generation: number): Promise<void> {
     const started = this.deps.monotonicNow();
+    const emit = this.beginProvenancePoll(started);
     const before = this.idleSeconds();
-    if (before === null) { this.clearObservation(); return; }
+    if (before === null) {
+      emit?.(false, null);
+      this.clearObservation();
+      return;
+    }
     let idleSeconds = before;
     let foreground: Foreground | null = null;
     if (before < IDLE_THRESHOLD_S) {
@@ -220,12 +312,18 @@ export class ActiveWindowTracker {
       if (!this.valid(generation)) return;
       const after = this.idleSeconds();
       if (after === null || this.deps.monotonicNow() - queryStarted > POLL_INTERVAL_MS) {
-        this.clearObservation(); return;
+        emit?.(false, null);
+        this.clearObservation();
+        return;
       }
       idleSeconds = after;
       if (after < IDLE_THRESHOLD_S) {
         const name = result?.owner?.name?.trim();
-        if (!name) { this.clearObservation(); return; }
+        if (!name) {
+          emit?.(false, null);
+          this.clearObservation();
+          return;
+        }
         const appId = normalizeAppId(name, process.platform === 'win32' ? 'win32' : 'darwin');
         // Canonical IDs intentionally collapse aliases (e.g. Warp and Terminal).
         // Keep the observed identity in memory only, so distinct apps can switch.
@@ -233,6 +331,7 @@ export class ActiveWindowTracker {
       }
     }
     if (!this.valid(generation)) return;
+    emit?.(foreground !== null, idleSeconds);
     this.observe({ started, wall: this.deps.now(), monotonic: this.deps.monotonicNow(), idleSeconds, foreground });
   }
 

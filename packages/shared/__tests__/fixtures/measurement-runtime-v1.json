@@ -1,0 +1,273 @@
+{
+  "version": 1,
+  "description": "Phase 5C.1 measurement runtime lifecycle, port, and health contract. Byte-identical in cognitrack and cognitrack-mobile; both runtimes must match this contract exactly.",
+  "states": [
+    "disabled",
+    "initializing",
+    "waiting-for-permission",
+    "calibrating",
+    "running",
+    "degraded",
+    "suspended",
+    "stopping"
+  ],
+  "events": [
+    "start",
+    "init-succeeded",
+    "init-failed",
+    "permission-granted",
+    "permission-lost",
+    "clock-ready",
+    "clock-unavailable",
+    "clock-invalidated",
+    "degrade",
+    "recovered",
+    "suspend",
+    "resume",
+    "stop",
+    "stopped"
+  ],
+  "transitions": [
+    { "from": "disabled", "event": "start", "to": "initializing" },
+    { "from": "disabled", "event": "stop", "to": "disabled" },
+    { "from": "initializing", "event": "init-succeeded", "to": "waiting-for-permission" },
+    { "from": "initializing", "event": "init-failed", "to": "disabled" },
+    { "from": "initializing", "event": "stop", "to": "stopping" },
+    { "from": "waiting-for-permission", "event": "permission-granted", "to": "calibrating" },
+    { "from": "waiting-for-permission", "event": "permission-lost", "to": "waiting-for-permission" },
+    { "from": "waiting-for-permission", "event": "stop", "to": "stopping" },
+    { "from": "calibrating", "event": "clock-ready", "to": "running" },
+    { "from": "calibrating", "event": "clock-unavailable", "to": "degraded" },
+    { "from": "calibrating", "event": "clock-invalidated", "to": "suspended" },
+    { "from": "calibrating", "event": "suspend", "to": "suspended" },
+    { "from": "calibrating", "event": "permission-lost", "to": "waiting-for-permission" },
+    { "from": "calibrating", "event": "stop", "to": "stopping" },
+    { "from": "running", "event": "suspend", "to": "suspended" },
+    { "from": "running", "event": "clock-invalidated", "to": "suspended" },
+    { "from": "running", "event": "degrade", "to": "degraded" },
+    { "from": "running", "event": "permission-lost", "to": "waiting-for-permission" },
+    { "from": "running", "event": "stop", "to": "stopping" },
+    { "from": "degraded", "event": "recovered", "to": "previous-stable" },
+    { "from": "degraded", "event": "degrade", "to": "degraded" },
+    { "from": "degraded", "event": "clock-ready", "to": "previous-stable" },
+    { "from": "degraded", "event": "clock-invalidated", "to": "suspended" },
+    { "from": "degraded", "event": "permission-lost", "to": "waiting-for-permission" },
+    { "from": "degraded", "event": "suspend", "to": "suspended" },
+    { "from": "degraded", "event": "stop", "to": "stopping" },
+    { "from": "suspended", "event": "resume", "to": "calibrating" },
+    { "from": "suspended", "event": "clock-invalidated", "to": "suspended" },
+    { "from": "suspended", "event": "permission-lost", "to": "waiting-for-permission" },
+    { "from": "suspended", "event": "stop", "to": "stopping" },
+    { "from": "stopping", "event": "stopped", "to": "disabled" },
+    { "from": "stopping", "event": "start", "to": "stopping" },
+    { "from": "stopping", "event": "stop", "to": "stopping" }
+  ],
+  "stableStates": [
+    "waiting-for-permission",
+    "calibrating",
+    "running"
+  ],
+  "degradeReasons": [
+    "clock-unavailable",
+    "network-unavailable",
+    "storage-busy",
+    "storage-full",
+    "peer-unavailable",
+    "encryption-invalid"
+  ],
+  "suspendReasons": [
+    "device-sleep"
+  ],
+  "stopReasons": [
+    "shutdown",
+    "logout",
+    "account-switch",
+    "feature-disabled",
+    "error"
+  ],
+  "stateReasons": [
+    "init-no-account",
+    "init-storage-failed",
+    "init-error",
+    "waiting-permission",
+    "permission-granted",
+    "permission-lost",
+    "calibrating",
+    "running",
+    "degraded-clock-unavailable",
+    "degraded-network-unavailable",
+    "degraded-storage-busy",
+    "degraded-storage-full",
+    "degraded-peer-unavailable",
+    "degraded-encryption-invalid",
+    "suspended-device-sleep",
+    "suspended-clock-invalidated",
+    "resumed-recalibrating",
+    "stop-shutdown",
+    "stop-logout",
+    "stop-account-switch",
+    "stop-feature-disabled",
+    "stop-error",
+    "disabled"
+  ],
+  "capturePermissionStates": [
+    "granted",
+    "denied",
+    "not-determined",
+    "unavailable"
+  ],
+  "captureHealthStates": [
+    "healthy",
+    "degraded",
+    "unavailable",
+    "not-started"
+  ],
+  "calibrationStates": [
+    "valid",
+    "recalibrate-soon",
+    "expired",
+    "invalid-era",
+    "none"
+  ],
+  "syncStatuses": [
+    "idle",
+    "pending",
+    "syncing",
+    "backoff",
+    "unavailable"
+  ],
+  "recoveryStatuses": [
+    "idle",
+    "in-progress",
+    "failed"
+  ],
+  "healthContract": {
+    "topLevel": [
+      "state",
+      "stateReason",
+      "account",
+      "capture",
+      "clock",
+      "persistence",
+      "sync",
+      "qualification",
+      "rejectedEvidence",
+      "unknownCoverageMs",
+      "recovery"
+    ],
+    "qualification": [
+      "qualifiedBatchCount",
+      "unalignedBatchCount",
+      "unavailableBatchCount"
+    ],
+    "account": [
+      "active",
+      "enrollmentGeneration"
+    ],
+    "capture": [
+      "permission",
+      "health",
+      "lastEvidenceMonoMs"
+    ],
+    "clock": [
+      "eraActive",
+      "calibration",
+      "calibrationRemainingMs"
+    ],
+    "persistence": [
+      "lastCommitMonoMs",
+      "committedSnapshotCount",
+      "rejectedBatchCount"
+    ],
+    "sync": [
+      "status",
+      "pendingCount",
+      "lastSuccessMonoMs",
+      "consecutiveFailures"
+    ],
+    "rejectedEvidence": [
+      "total",
+      "byReason"
+    ],
+    "recovery": [
+      "status",
+      "attempts",
+      "staleCallbacksDropped"
+    ]
+  },
+  "lifecycleEvents": [
+    "screen-lock",
+    "screen-unlock",
+    "system-sleep",
+    "system-resume",
+    "permission-lost",
+    "clock-discontinuity",
+    "device-shutdown"
+  ],
+  "ports": [
+    "capture",
+    "clock",
+    "persistence",
+    "transport",
+    "scheduler"
+  ],
+  "portOperations": {
+    "capture": [
+      "permissionState",
+      "start",
+      "stop",
+      "drainEvidence",
+      "health",
+      "acknowledgeEvidence"
+    ],
+    "clock": [
+      "eraSnapshot",
+      "currentAnchor",
+      "beginEra",
+      "installAnchor",
+      "calibrationStatus",
+      "observeSample",
+      "alignWindow",
+      "requestCalibration",
+      "invalidateEra"
+    ],
+    "persistence": [
+      "open",
+      "commitSnapshots",
+      "close"
+    ],
+    "transport": [
+      "status",
+      "publish"
+    ],
+    "scheduler": [
+      "now",
+      "wallNow",
+      "setInterval",
+      "clearInterval",
+      "setTimeout",
+      "clearTimeout"
+    ]
+  },
+  "optionalBatchEnvelopeFields": ["replacesFromMonoMs"],
+  "batchEnvelopeFields": [
+    "accountScope",
+    "sessionToken",
+    "enrollmentGeneration",
+    "sequence",
+    "clockId",
+    "windowStartMonoMs",
+    "windowEndMonoMs",
+    "capturedAtMonoMs",
+    "observations"
+  ],
+  "rejectionReasons": [
+    "malformed-batch",
+    "account-mismatch",
+    "session-token-mismatch",
+    "enrollment-stale",
+    "sequence-regression",
+    "clock-era-mismatch",
+    "persistence-failed"
+  ]
+}

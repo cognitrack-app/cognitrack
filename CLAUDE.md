@@ -50,10 +50,13 @@ flowchart LR
   - `packages/shared/src/metrics/activityTimeline.ts` — Phase 5A v1 UTC-window snapshot contract & bounds math.
   - `packages/shared/src/metrics/clockProvenance.ts` & `observationQualification.ts` — Phase 5B.2 clock-era & observation qualification (mirrored in `cognitrack-mobile`).
   - `apps/desktop/src/electron/main/activitySnapshotJournal.ts` — Phase 5B.1 SQLite `activity_snapshots` table (schema ready, no production writer yet).
+  - The Phase 5C.1 coordinator in `packages/shared/src/runtime/` and its Dart counterpart share the `measurement-runtime-v1.json` contract.
+  - The Phase 5C.2 desktop wiring connects the existing tracker to the measurement adapter on request. `pollTransitionDiagnostics.ts` keeps delayed browser diagnostics separate from the merged live transition window. Startup, persistence and transport remain explicit dependencies.
+  - Phase 5C.3 forwards the producer sequence and correction marker to storage. The runtime acknowledges a single committed snapshot and retries lost acknowledgements. The Android producer borrows the active capture grant. Production interval collection stays gated.
 
 ## Key Files
 
-- **Shared (`packages/shared/src/`):** `cognitiveEngine.ts`, `constants.ts`, `types.ts`, `appNormalizer.ts`, `fragmentation.ts`, `residueDecay.ts`, `velocityMultiplier.ts`, `dateUtils.ts`, `phoneMetricsResolution.ts`, `derivedReadModel.ts`, `syncUtils.ts`, `metrics/{activityTimeline,categoryPct,clockProvenance,observationQualification,overlap}.ts`, `sync/{debounce,heartbeat,online,queue,timezone}.ts`.
+- **Shared (`packages/shared/src/`):** `cognitiveEngine.ts`, `constants.ts`, `types.ts`, `appNormalizer.ts`, `fragmentation.ts`, `residueDecay.ts`, `velocityMultiplier.ts`, `dateUtils.ts`, `phoneMetricsResolution.ts`, `derivedReadModel.ts`, `syncUtils.ts`, `metrics/{activityTimeline,categoryPct,clockProvenance,observationQualification,evidenceContract,overlap}.ts`, `runtime/{runtimeState,runtimePorts,runtimeHealth,measurementRuntime}.ts`, `sync/{debounce,heartbeat,online,queue,timezone}.ts`.
 - **Cloud Functions (`functions/src/index.ts`):**
   - Triggers (`merge.ts`): `mergeAgentData`, `refreshDerivedOnPreferences`
   - Scheduled: `weeklyRollup` (`weeklyRollup.ts`), `cleanupOldSessions` (`cleanup.ts`), `calibrateBaselines` (`calibrateBaselines.ts`)
